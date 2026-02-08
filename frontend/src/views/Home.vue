@@ -87,7 +87,7 @@
       :disabled="!uiStore.isEditMode"
       item-key="id"
       :class="[
-        uiStore.cardDisplayMode === 'mini' ? 'space-y-6' : 'space-y-12'
+        uiStore.cardDisplayMode === 'mini' ? 'space-y-4' : 'space-y-6'
       ]"
       :animation="200"
       handle=".category-drag-handle"

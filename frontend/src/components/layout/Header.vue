@@ -1,5 +1,5 @@
 <template>
-  <header class="flex-shrink-0 z-10 flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3 sm:py-4 glass-card border-b border-slate-200/50 dark:border-slate-700/50 mx-3 mt-3 rounded-xl">
+  <header class="flex-shrink-0 z-10 flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3 sm:py-4 glass-card border-b border-slate-200/50 dark:border-slate-700/50 mx-3 mt-5 rounded-xl">
     <!-- Search -->
     <div class="flex items-center gap-2 sm:gap-3 flex-1 max-w-xl">
       <!-- Search Mode Selector -->
@@ -11,7 +11,7 @@
         <option value="baidu">百度</option>
         <option v-if="searxngAvailable" value="searxng">SearXNG</option>
       </select>
-
+  
       <!-- Mobile Search Mode Selector (Icon) -->
       <button
         v-if="searchMode !== 'local'"
@@ -23,7 +23,7 @@
           {{ searchMode === 'baidu' ? 'travel_explore' : searchMode === 'searxng' ? 'search' : 'search' }}
         </span>
       </button>
-
+  
       <!-- Search Input -->
       <div class="relative w-full">
         <span class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500">
@@ -38,7 +38,7 @@
         />
       </div>
     </div>
-
+  
     <!-- User Actions -->
     <div class="flex items-center gap-2 sm:gap-3 ml-3">
       <!-- Theme Toggle -->
@@ -51,7 +51,7 @@
           {{ themeStore.themeMode === 'light' ? 'light_mode' : themeStore.themeMode === 'dark' ? 'dark_mode' : 'auto_mode' }}
         </span>
       </button>
-
+  
       <!-- Card Display Mode Toggle -->
       <button
         class="flex items-center justify-center w-10 h-10 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 transition-all touch-target backdrop-blur-sm"
@@ -62,7 +62,7 @@
           {{ uiStore.cardDisplayMode === 'card' ? 'grid_view' : uiStore.cardDisplayMode === 'mini' ? 'view_compact' : 'apps' }}
         </span>
       </button>
-
+  
       <!-- Settings/Edit Mode Toggle -->
       <button
         :class="[
@@ -78,7 +78,7 @@
           {{ uiStore.isEditMode ? 'done' : 'edit' }}
         </span>
       </button>
-
+  
       <!-- User Avatar with Menu -->
       <div ref="userMenuRef" class="relative">
         <button
@@ -88,7 +88,7 @@
         >
           <span v-if="!userAvatar" class="material-symbols-outlined text-2xl text-slate-400">account_circle</span>
         </button>
-
+  
         <!-- User Menu Dropdown -->
         <Transition
           enter-active-class="transition ease-out duration-200"
@@ -111,7 +111,7 @@
                 {{ authStore.user?.email || '' }}
               </p>
             </div>
-
+  
             <!-- Menu Items -->
             <div class="py-2">
               <button
@@ -136,7 +136,7 @@
                 <span>退出登录</span>
               </button>
             </div>
-
+  
             <!-- 隐藏的文件输入框 -->
             <input
               ref="fileInputRef"
@@ -151,7 +151,7 @@
     </div>
   </header>
 </template>
-
+  
 <script setup lang="ts">
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -163,24 +163,24 @@ import { useToastStore } from '@/stores/toast'
 import { dumpWebsitesApi, loadWebsitesApi } from '@/api/websites'
 import { checkSearXNGHealth, getSearXNGConfig } from '@/api/system'
 import { useClickOutside } from '@/composables/useClickOutside'
-
+  
 const router = useRouter()
 const websitesStore = useWebsitesStore()
 const authStore = useAuthStore()
 const uiStore = useUIStore()
 const themeStore = useThemeStore()
 const toastStore = useToastStore()
-
+  
 // 搜索模式：本地、百度或 SearXNG
 const searchMode = ref<'local' | 'baidu' | 'searxng'>('local')
-
+  
 // SearXNG 可用性
 const searxngAvailable = ref(false)
 const searxngUrl = ref('')
-
+  
 // 外部搜索的独立搜索词
 const externalSearchQuery = ref('')
-
+  
 const searchQuery = computed({
   get: () => {
     if (searchMode.value === 'baidu' || searchMode.value === 'searxng') {
@@ -196,25 +196,25 @@ const searchQuery = computed({
     }
   }
 })
-
+  
 // 移动端切换搜索模式
 const cycleSearchMode = () => {
   const modes: Array<'local' | 'baidu' | 'searxng'> = ['local', 'baidu']
   if (searxngAvailable.value) {
     modes.push('searxng')
   }
-
+  
   const currentIndex = modes.indexOf(searchMode.value)
   const nextIndex = (currentIndex + 1) % modes.length
   searchMode.value = modes[nextIndex]
 }
-
+  
 // 检查 SearXNG 健康状态
 const checkSearXNGAvailability = async () => {
   try {
     const health = await checkSearXNGHealth()
     searxngAvailable.value = health.available
-
+  
     if (health.available) {
       const config = await getSearXNGConfig()
       if (config) {
@@ -234,7 +234,7 @@ const checkSearXNGAvailability = async () => {
     searxngAvailable.value = false
   }
 }
-
+  
 const getSearchPlaceholder = () => {
   switch (searchMode.value) {
     case 'local':
@@ -247,7 +247,7 @@ const getSearchPlaceholder = () => {
       return '搜索...'
   }
 }
-
+  
 watch(searchMode, (newMode, oldMode) => {
   if (oldMode === 'local' && (newMode === 'baidu' || newMode === 'searxng')) {
     websitesStore.searchQuery = ''
@@ -255,10 +255,10 @@ watch(searchMode, (newMode, oldMode) => {
     externalSearchQuery.value = ''
   }
 })
-
+  
 const handleSearch = () => {
   const query = externalSearchQuery.value.trim()
-
+  
   if (searchMode.value === 'baidu' && query) {
     window.open(`https://www.baidu.com/s?wd=${encodeURIComponent(query)}`, '_blank')
   } else if (searchMode.value === 'searxng' && query) {
@@ -267,31 +267,31 @@ const handleSearch = () => {
     }
   }
 }
-
+  
 onMounted(() => {
   checkSearXNGAvailability()
 })
-
+  
 const userAvatar = computed(() => {
   return authStore.user?.avatar || 'https://ui-avatars.com/api/?name=User&background=1173d4&color=fff'
 })
-
+  
 const showUserMenu = ref(false)
 const fileInputRef = ref<HTMLInputElement>()
 const userMenuRef = ref<HTMLElement | null>(null)
-
+  
 useClickOutside(userMenuRef, () => {
   showUserMenu.value = false
 })
-
+  
 const toggleEditMode = () => {
   uiStore.toggleEditMode()
 }
-
+  
 const toggleCardDisplayMode = () => {
   uiStore.toggleCardDisplayMode()
 }
-
+  
 const getCardModeTitle = () => {
   const modeMap = {
     card: '切换显示模式（当前：常规卡片）',
@@ -300,32 +300,32 @@ const getCardModeTitle = () => {
   }
   return modeMap[uiStore.cardDisplayMode]
 }
-
+  
 const toggleUserMenu = () => {
   showUserMenu.value = !showUserMenu.value
 }
-
+  
 const triggerFileInput = () => {
   fileInputRef.value?.click()
 }
-
+  
 const handleFileChange = async (event: Event) => {
   const target = event.target as HTMLInputElement
   const file = target.files?.[0]
-
+  
   if (!file) return
-
+  
   await handleImport(file)
   target.value = ''
 }
-
+  
 const handleImport = async (file: File) => {
   try {
     if (!file.name.endsWith('.json')) {
       toastStore.error('请选择 JSON 格式的文件')
       return
     }
-
+  
     await loadWebsitesApi(file)
     toastStore.success('导入成功')
     showUserMenu.value = false
@@ -335,22 +335,22 @@ const handleImport = async (file: File) => {
     toastStore.error(error instanceof Error ? error.message : '导入失败')
   }
 }
-
+  
 const handleExport = async () => {
   try {
     const blob = await dumpWebsitesApi()
     const url = window.URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-
+  
     const date = new Date().toISOString().split('T')[0]
     link.download = `websites_export_${date}.json`
-
+  
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
     window.URL.revokeObjectURL(url)
-
+  
     toastStore.success('导出成功')
     showUserMenu.value = false
   } catch (error) {
@@ -358,7 +358,7 @@ const handleExport = async () => {
     toastStore.error(error instanceof Error ? error.message : '导出失败')
   }
 }
-
+  
 const handleLogout = () => {
   authStore.logout()
   router.push('/login')

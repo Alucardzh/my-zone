@@ -1,82 +1,110 @@
 <template>
-  <section :id="`category-${category.id}`">
+  <section :id="`category-${category.id}`" :class="[
+    'transition-all duration-300',
+    isCollapsed ? 'mb-3 sm:mb-4' : 'mb-8 sm:mb-10'
+  ]">
     <!-- Section Header -->
-    <div class="flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <!-- Drag Handle (Edit Mode) -->
-        <span
-          v-if="isDraggable"
+    <div
+      class="glass-card rounded-2xl px-4 sm:px-6 py-4 mb-4 border border-slate-200/50 dark:border-slate-700/50 cursor-pointer hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors duration-200"
+      @click="toggleCollapse"
+    >
+      <div class="flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3 flex-1 min-w-0">
+          <!-- Drag Handle (Edit Mode) -->
+          <span
+            v-if="isDraggable"
+            :class="[
+              'category-drag-handle cursor-move material-symbols-outlined flex-shrink-0 text-slate-400 dark:text-slate-600 hover:text-primary dark:hover:text-primary transition-colors',
+              uiStore.cardDisplayMode === 'mini' ? 'text-lg' : 'text-xl'
+            ]"
+            title="拖动排序"
+            @click.stop
+          >
+            drag_indicator
+          </span>
+
+          <!-- Category Icon Container -->
+          <div class="relative group" @click.stop>
+            <button
+              v-if="uiStore.isEditMode"
+              :class="[
+                'flex items-center justify-center rounded-xl bg-gradient-to-br from-primary/20 to-primary/10 dark:from-primary/30 dark:to-primary/20 text-primary hover:from-primary/30 hover:to-primary/20 dark:hover:from-primary/40 dark:hover:to-primary/30 transition-all duration-300 shadow-sm hover:shadow-md',
+                uiStore.cardDisplayMode === 'mini' ? 'size-9' : 'size-11'
+              ]"
+              :title="`修改 ${category.name} 图标`"
+              @click="showIconPicker = true"
+            >
+              <span :class="[
+                'material-symbols-outlined',
+                uiStore.cardDisplayMode === 'mini' ? 'text-xl' : 'text-2xl'
+              ]">{{ category.icon || 'bookmark' }}</span>
+            </button>
+            <div
+              v-else
+              :class="[
+                'flex items-center justify-center rounded-xl bg-gradient-to-br from-primary/15 to-primary/5 dark:from-primary/25 dark:to-primary/10 text-primary shadow-sm',
+                uiStore.cardDisplayMode === 'mini' ? 'size-9' : 'size-11'
+              ]"
+            >
+              <span :class="[
+                'material-symbols-outlined',
+                uiStore.cardDisplayMode === 'mini' ? 'text-xl' : 'text-2xl'
+              ]">{{ category.icon || 'bookmark' }}</span>
+            </div>
+
+            <!-- Edit Mode Indicator -->
+            <div v-if="uiStore.isEditMode" class="absolute -top-1 -right-1 size-3 rounded-full bg-primary shadow-sm"></div>
+          </div>
+
+          <!-- Category Name -->
+          <h3 :class="[
+            'font-bold bg-gradient-to-r from-slate-900 to-slate-700 dark:from-white dark:to-slate-300 bg-clip-text text-transparent truncate',
+            uiStore.cardDisplayMode === 'mini' ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'
+          ]">
+            {{ category.name }}
+          </h3>
+
+          <!-- Website Count Badge -->
+          <div :class="[
+            'flex-shrink-0 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 border border-slate-200/50 dark:border-slate-700/50',
+            uiStore.cardDisplayMode === 'mini' ? 'hidden sm:block' : ''
+          ]">
+            {{ websites.length }}
+          </div>
+
+          <!-- Delete Category Button (Edit Mode) -->
+          <button
+            v-if="uiStore.isEditMode"
+            :class="[
+              'flex-shrink-0 flex items-center justify-center rounded-full bg-red-100/80 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-900/50 transition-all duration-300 hover:scale-110',
+              uiStore.cardDisplayMode === 'mini' ? 'size-6' : 'size-7'
+            ]"
+            :title="`删除 ${category.name} 分类`"
+            @click.stop="handleDeleteCategory"
+          >
+            <span :class="[
+              'material-symbols-outlined',
+              uiStore.cardDisplayMode === 'mini' ? 'text-base' : 'text-lg'
+            ]">delete</span>
+          </button>
+        </div>
+
+        <!-- Collapse/Expand Indicator -->
+        <div
           :class="[
-            'category-drag-handle cursor-move material-symbols-outlined text-slate-400 dark:text-slate-600 hover:text-primary dark:hover:text-primary',
+            'flex-shrink-0 flex items-center justify-center rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 transition-all duration-300',
+            uiStore.cardDisplayMode === 'mini' ? 'size-8' : 'size-9'
+          ]"
+        >
+          <span :class="[
+            'material-symbols-outlined transition-transform duration-300',
+            isCollapsed ? 'rotate-0' : 'rotate-180',
             uiStore.cardDisplayMode === 'mini' ? 'text-lg' : 'text-xl'
-          ]"
-          title="拖动排序"
-        >
-          drag_indicator
-        </span>
-        <!-- Category Icon -->
-        <button
-          v-if="uiStore.isEditMode"
-          :class="[
-            'flex items-center justify-center rounded-lg bg-primary/10 dark:bg-primary/20 text-primary hover:bg-primary/20 dark:hover:bg-primary/30 transition-colors',
-            uiStore.cardDisplayMode === 'mini' ? 'size-8' : 'size-10'
-          ]"
-          :title="`修改 ${category.name} 图标`"
-          @click="showIconPicker = true"
-        >
-          <span :class="[
-            'material-symbols-outlined',
-            uiStore.cardDisplayMode === 'mini' ? 'text-xl' : 'text-2xl'
-          ]">{{ category.icon || 'bookmark' }}</span>
-        </button>
-        <span
-          v-else
-          :class="[
-            'flex items-center justify-center rounded-lg bg-primary/10 dark:bg-primary/20 text-primary',
-            uiStore.cardDisplayMode === 'mini' ? 'size-8' : 'size-10'
-          ]"
-        >
-          <span :class="[
-            'material-symbols-outlined',
-            uiStore.cardDisplayMode === 'mini' ? 'text-xl' : 'text-2xl'
-          ]">{{ category.icon || 'bookmark' }}</span>
-        </span>
-        <h3 :class="[
-          'font-semibold text-slate-900 dark:text-white',
-          uiStore.cardDisplayMode === 'mini' ? 'text-xl' : 'text-2xl'
-        ]">
-          {{ category.name }}
-        </h3>
-        <!-- Delete Category Button (Edit Mode) -->
-        <button
-          v-if="uiStore.isEditMode"
-          :class="[
-            'flex items-center justify-center rounded-full bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors',
-            uiStore.cardDisplayMode === 'mini' ? 'size-5' : 'size-6'
-          ]"
-          :title="`删除 ${category.name} 分类`"
-          @click="handleDeleteCategory"
-        >
-          <span :class="[
-            'material-symbols-outlined',
-            uiStore.cardDisplayMode === 'mini' ? 'text-base' : 'text-lg'
-          ]">remove</span>
-        </button>
+          ]">
+            expand_more
+          </span>
+        </div>
       </div>
-      <button
-        :class="[
-          'flex items-center gap-1 font-medium text-primary hover:underline',
-          uiStore.cardDisplayMode === 'mini' ? 'text-xs' : 'text-sm'
-        ]"
-        @click="toggleCollapse"
-      >
-        <span :class="[
-          'material-symbols-outlined',
-          uiStore.cardDisplayMode === 'mini' ? 'text-base' : 'text-lg'
-        ]">
-          {{ isCollapsed ? 'expand_more' : 'expand_less' }}
-        </span>
-      </button>
     </div>
 
     <!-- Website Grid -->
@@ -94,10 +122,10 @@
         :disabled="!isDraggable"
         item-key="id"
         :class="[
-          'mt-4 grid',
-          uiStore.cardDisplayMode === 'mini' ? 'gap-2' : 'gap-4'
+          'grid',
+          uiStore.cardDisplayMode === 'mini' ? 'gap-2.5' : 'gap-4'
         ]"
-        :style="uiStore.cardDisplayMode === 'mini' 
+        :style="uiStore.cardDisplayMode === 'mini'
           ? 'grid-template-columns: repeat(auto-fill, minmax(min(80px, 100%), 1fr));'
           : 'grid-template-columns: repeat(auto-fill, minmax(min(120px, 100%), 1fr));'"
         :animation="200"
@@ -109,6 +137,7 @@
             :is="uiStore.cardDisplayMode === 'card' ? WebsiteCard : MiniWebsiteCard"
             :website="website"
             :is-edit-mode="uiStore.isEditMode"
+            :is-aggregate-mode="false"
             @edit="handleEditWebsite"
             @delete="handleDeleteWebsite"
           />
@@ -118,18 +147,23 @@
           <button
             v-if="uiStore.isEditMode"
             :class="[
-              'group flex aspect-square flex-col items-center justify-center rounded-lg bg-white dark:bg-slate-900 border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-primary dark:hover:border-primary transition-all',
-              uiStore.cardDisplayMode === 'mini' ? 'p-1.5' : 'p-4'
+              'group flex aspect-square flex-col items-center justify-center rounded-xl glass-card border-2 border-dashed transition-all duration-300 relative overflow-hidden',
+              uiStore.cardDisplayMode === 'mini'
+                ? 'p-1.5 border-slate-300/60 dark:border-slate-700/60 hover:border-primary/60 hover:shadow-lg hover:shadow-primary/20'
+                : 'p-4 border-slate-300/60 dark:border-slate-700/60 hover:border-primary/60 hover:scale-105 hover:shadow-lg hover:shadow-primary/20'
             ]"
             @click="handleAddWebsite"
           >
+            <!-- Background Gradient on Hover -->
+            <div class="absolute inset-0 bg-gradient-to-br from-primary/5 to-primary/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 rounded-xl"></div>
+
             <span :class="[
-              'material-symbols-outlined text-slate-400 dark:text-slate-600 group-hover:text-primary',
-              uiStore.cardDisplayMode === 'mini' ? 'text-2xl' : 'text-4xl'
+              'material-symbols-outlined relative z-10 transition-all duration-300',
+              uiStore.cardDisplayMode === 'mini' ? 'text-2xl text-slate-400 dark:text-slate-600 group-hover:text-primary' : 'text-4xl text-slate-400 dark:text-slate-600 group-hover:text-primary group-hover:scale-110'
             ]">
               add
             </span>
-            <p v-if="uiStore.cardDisplayMode !== 'mini'" class="mt-2 text-sm font-medium text-slate-500 dark:text-slate-500 group-hover:text-primary">
+            <p v-if="uiStore.cardDisplayMode !== 'mini'" class="mt-2 text-sm font-medium text-slate-500 dark:text-slate-500 group-hover:text-primary relative z-10 transition-colors duration-300">
               添加网站
             </p>
           </button>
@@ -140,55 +174,88 @@
     <!-- Empty State -->
     <div
       v-if="!isCollapsed && websites.length === 0"
-      class="mt-4 flex flex-col items-center justify-center py-12 text-slate-400 dark:text-slate-600"
+      class="glass-card rounded-2xl mt-4 flex flex-col items-center justify-center py-12 sm:py-16 border border-dashed border-slate-300/60 dark:border-slate-700/60"
     >
-      <span class="material-symbols-outlined text-5xl mb-2">
-        folder_open
-      </span>
-      <p class="text-sm">No websites in this category</p>
+      <div class="relative">
+        <div class="absolute inset-0 bg-primary/10 dark:bg-primary/20 rounded-full blur-2xl"></div>
+        <span class="material-symbols-outlined relative text-5xl sm:text-6xl text-slate-400 dark:text-slate-600">
+          folder_open
+        </span>
+      </div>
+      <p class="mt-3 text-sm font-medium text-slate-500 dark:text-slate-500">
+        该分类下暂无网站
+      </p>
+      <p v-if="uiStore.isEditMode" class="mt-1 text-xs text-slate-400 dark:text-slate-600">
+        点击上方 "+" 按钮添加网站
+      </p>
     </div>
 
     <!-- Icon Picker Dialog -->
     <Teleport to="body">
-      <div
-        v-if="showIconPicker"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-        @click.self="showIconPicker = false"
+      <Transition
+        enter-active-class="transition ease-out duration-200"
+        enter-from-class="opacity-0"
+        enter-to-class="opacity-100"
+        leave-active-class="transition ease-in duration-150"
+        leave-from-class="opacity-100"
+        leave-to-class="opacity-0"
       >
-        <div class="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-2xl w-full p-6">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-xl font-bold text-slate-900 dark:text-white">
-              修改分类图标 - {{ category.name }}
-            </h3>
-            <button
-              type="button"
-              class="text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-              @click="showIconPicker = false"
-            >
-              <span class="material-symbols-outlined text-2xl">close</span>
-            </button>
-          </div>
-          
-          <IconPicker v-model="selectedIcon" />
-          
-          <div class="flex gap-3 mt-6">
-            <button
-              type="button"
-              class="flex-1 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              @click="showIconPicker = false"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              class="flex-1 px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors"
-              @click="handleUpdateIcon"
-            >
-              保存
-            </button>
-          </div>
+        <div
+          v-if="showIconPicker"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
+          @click.self="showIconPicker = false"
+        >
+          <Transition
+            enter-active-class="transition ease-out duration-200"
+            enter-from-class="opacity-0 scale-95 translate-y-2"
+            enter-to-class="opacity-100 scale-100 translate-y-0"
+            leave-active-class="transition ease-in duration-150"
+            leave-from-class="opacity-100 scale-100 translate-y-0"
+            leave-to-class="opacity-0 scale-95 translate-y-2"
+          >
+            <div class="glass-card rounded-2xl shadow-2xl max-w-2xl w-full p-6 border border-slate-200/50 dark:border-slate-700/50">
+              <div class="flex items-center justify-between mb-6">
+                <h3 class="text-xl font-bold bg-gradient-to-r from-slate-900 to-slate-700 dark:from-white dark:to-slate-300 bg-clip-text text-transparent">
+                  修改分类图标
+                </h3>
+                <button
+                  type="button"
+                  class="flex items-center justify-center size-8 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 transition-all duration-200"
+                  @click="showIconPicker = false"
+                >
+                  <span class="material-symbols-outlined text-xl">close</span>
+                </button>
+              </div>
+
+              <div class="mb-6">
+                <div class="flex items-center gap-3 mb-4 px-1">
+                  <span class="material-symbols-outlined text-2xl text-primary">{{ selectedIcon || 'bookmark' }}</span>
+                  <span class="text-sm text-slate-600 dark:text-slate-400">{{ category.name }}</span>
+                </div>
+              </div>
+
+              <IconPicker v-model="selectedIcon" />
+
+              <div class="flex gap-3 mt-6">
+                <button
+                  type="button"
+                  class="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-200 font-medium"
+                  @click="showIconPicker = false"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  class="flex-1 px-4 py-2.5 rounded-xl bg-gradient-to-r from-primary to-primary/90 text-white hover:from-primary/90 hover:to-primary shadow-lg shadow-primary/30 transition-all duration-200 font-medium"
+                  @click="handleUpdateIcon"
+                >
+                  保存
+                </button>
+              </div>
+            </div>
+          </Transition>
         </div>
-      </div>
+      </Transition>
     </Teleport>
   </section>
 </template>

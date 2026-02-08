@@ -3,7 +3,7 @@
     :class="[
       'sticky top-0 h-screen flex-shrink-0 flex flex-col transition-all duration-300 rounded-xl',
       'glass-card border border-slate-200/50 dark:border-slate-700/50 border-r-0 border-t-0 border-b-0',
-      'ml-3 mt-3',
+      'ml-3 mt-5',
       uiStore.isSidebarCollapsed ? 'w-16 px-2' : 'w-64 px-3'
     ]"
   >
