@@ -1,10 +1,11 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-10-10 14:34:04
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 16:20:10
- # @ Description:系统相关的 API 路由
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-10-10 14:34:04
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 16:20:10
+# @ Description:系统相关的 API 路由
+"""
+
 from os import getenv
 import httpx
 from fastapi import APIRouter
@@ -27,35 +28,23 @@ async def check_searxng_health():
             response = await client.get(f"{searxng_url}/healthz")
 
             if response.status_code == 200:
-                return {
-                    "status": "healthy",
-                    "available": True,
-                    "url": searxng_url
-                }
+                return {"status": "healthy", "available": True, "url": searxng_url}
             else:
                 return {
                     "status": "unhealthy",
                     "available": False,
-                    "error": f"Status code: {response.status_code}"
+                    "error": f"Status code: {response.status_code}",
                 }
     except httpx.ConnectTimeout:
-        return {
-            "status": "timeout",
-            "available": False,
-            "error": "Connection timeout"
-        }
+        return {"status": "timeout", "available": False, "error": "Connection timeout"}
     except httpx.ConnectError:
         return {
             "status": "unavailable",
             "available": False,
-            "error": "Connection refused - service may not be running"
+            "error": "Connection refused - service may not be running",
         }
     except Exception as e:
-        return {
-            "status": "error",
-            "available": False,
-            "error": str(e)
-        }
+        return {"status": "error", "available": False, "error": str(e)}
 
 
 @router.get("/searxng/config")
@@ -69,5 +58,5 @@ async def get_searxng_config():
     return {
         "internal_url": f"http://{searxng_host}:{searxng_port}",
         "external_url": f"http://{searxng_bind_host}:{searxng_bind_port}",
-        "search_path": "/search"
+        "search_path": "/search",
     }

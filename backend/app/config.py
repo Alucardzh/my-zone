@@ -1,13 +1,18 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 14:49:51
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 17:04:50
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 14:49:51
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 17:04:50
+# @ Description:
+"""
 
-__all__ = ["system_settings", "db_settings",
-           "admin_config", "jwt_config", "rate_limit_config"]
+__all__ = [
+    "system_settings",
+    "db_settings",
+    "admin_config",
+    "jwt_config",
+    "rate_limit_config",
+]
 
 from typing import Optional, List, Dict
 from functools import lru_cache
@@ -19,6 +24,7 @@ ENV_FILE = "/root/.env"
 
 class SystemConfig(BaseSettings):
     """应用配置类"""
+
     # 时区配置
     timezone: str = "Asia/Shanghai"
 
@@ -35,6 +41,7 @@ class SystemConfig(BaseSettings):
 
     class Config:
         """系统配置类"""
+
         env_file = ENV_FILE  # 表示从环境变量中获取
         env_file_encoding = "utf-8"
         case_sensitive = False
@@ -46,9 +53,11 @@ class SystemConfig(BaseSettings):
 
 class JwtConfig(BaseSettings):
     """应用配置类"""
+
     # 应用配置
     algorithm: str = "HS256"
     access_token_expire_seconds: int = 60 * 60 * 24  # 一天的秒数
+    refresh_token_expire_seconds: int = 60 * 60 * 24 * 7  # 七天的秒数
     secret_key: SecretStr = SecretStr("")
 
     @property
@@ -58,6 +67,7 @@ class JwtConfig(BaseSettings):
 
     class Config:
         """系统配置类"""
+
         env_file = ENV_FILE  # 表示从环境变量中获取
         env_file_encoding = "utf-8"
         case_sensitive = False
@@ -69,6 +79,7 @@ class JwtConfig(BaseSettings):
 
 class DatabaseSettings(BaseSettings):
     """应用配置类"""
+
     # 数据库类型选择: "postgres" 或 "sqlite"
     db_type: str = "postgres"
     external: bool = False
@@ -94,7 +105,8 @@ class DatabaseSettings(BaseSettings):
                         "port": self.port,
                         "user": self.user,
                         "password": str(self.password.get_secret_value()),
-                        "database": self.database},
+                        "database": self.database,
+                    },
                 }
             },
             "apps": {
@@ -114,9 +126,7 @@ class DatabaseSettings(BaseSettings):
             "connections": {
                 "default": {
                     "engine": "tortoise.backends.sqlite",
-                    "credentials": {
-                        "file_path": self.sqlite_db_path
-                    }
+                    "credentials": {"file_path": self.sqlite_db_path},
                 }
             },
             "apps": {
@@ -139,6 +149,7 @@ class DatabaseSettings(BaseSettings):
 
     class Config:
         """数据库配置类"""
+
         env_file = ENV_FILE  # 表示从环境变量中获取
         case_sensitive = False
         # 环境变量前缀（可选）
@@ -149,6 +160,7 @@ class DatabaseSettings(BaseSettings):
 
 class AdminConfig(BaseSettings):
     """应用配置类"""
+
     name: str = ""
     password: SecretStr = SecretStr("")
 
@@ -159,6 +171,7 @@ class AdminConfig(BaseSettings):
 
     class Config:
         """管理员配置类"""
+
         env_file = ENV_FILE  # 表示从环境变量中获取
         case_sensitive = False
         # 环境变量前缀（可选）
@@ -169,6 +182,7 @@ class AdminConfig(BaseSettings):
 
 class RateLimitConfig(BaseSettings):
     """限流配置"""
+
     # 是否启用限流
     enabled: bool = True
     # 默认限流：每分钟60次请求
@@ -193,10 +207,11 @@ class RateLimitConfig(BaseSettings):
 
     class Config:
         """配置类"""
+
         env_file = ENV_FILE
         env_prefix = "RATE_LIMIT_"  # 使用 RATE_LIMIT_ 前缀
         case_sensitive = False
-        extra = 'ignore'
+        extra = "ignore"
 
 
 @lru_cache()

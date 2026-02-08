@@ -1,10 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-10-09 12:17:07
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 15:42:42
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-10-09 12:17:07
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 15:42:42
+# @ Description:
+"""
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -27,14 +27,12 @@ async def list_categories(
 
 @router.post("/", response_model=CategoryOut)
 async def create_category(
-    payload: CategoryCreate,
-    user: User = Depends(get_current_user)
+    payload: CategoryCreate, user: User = Depends(get_current_user)
 ) -> CategoryOut:
     """创建分类"""
     record = await Category.new_data(payload=payload, user=user)
     if record is False:
-        raise HTTPException(
-            status_code=400, detail="Category name already exists")
+        raise HTTPException(status_code=400, detail="Category name already exists")
     return CategoryOut.model_validate(record)
 
 
@@ -49,9 +47,7 @@ async def get_category(category_id: int) -> CategoryOut:
 
 @router.put("/{category_id}", response_model=CategoryOut)
 async def update_category(
-    category_id: int,
-    payload: CategoryUpdate,
-    user: User = Depends(get_current_user)
+    category_id: int, payload: CategoryUpdate, user: User = Depends(get_current_user)
 ) -> CategoryOut:
     """更新分类接口
 
@@ -75,8 +71,7 @@ async def update_category(
     if payload.name and payload.name != record.name:
         existing_category = await Category.get_or_none(name=payload.name)
         if existing_category:
-            raise HTTPException(
-                status_code=400, detail="Category name already exists")
+            raise HTTPException(status_code=400, detail="Category name already exists")
 
     update_data = payload.model_dump(exclude_unset=True)
     for k, v in update_data.items():
@@ -88,8 +83,7 @@ async def update_category(
 
 @router.delete("/{category_id}")
 async def delete_category(
-    category_id: int,
-    user: User = Depends(get_current_user)
+    category_id: int, user: User = Depends(get_current_user)
 ) -> dict:
     """删除分类"""
     res = await Category.clean(category_id=category_id)

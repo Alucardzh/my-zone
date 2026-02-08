@@ -55,10 +55,15 @@ router.beforeEach(async (to, from, next) => {
       next('/login')
       return
     }
-    
-    // 已登录，验证 token 是否有效
+
+    // 已登录且有用户信息，直接放行
+    if (authStore.user) {
+      next()
+      return
+    }
+
+    // 已登录但没有用户信息，尝试获取
     try {
-      // 尝试获取用户信息来验证 token
       await authStore.fetchCurrentUser()
       next()
     } catch (error) {

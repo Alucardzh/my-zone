@@ -1,10 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-10-09 15:22:40
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 16:19:23
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-10-09 15:22:40
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 16:19:23
+# @ Description:
+"""
 
 from pathlib import Path
 from email.utils import formatdate, parsedate_to_datetime
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/icons", tags=["icons"])
 @router.get("/{icons}")
 async def show_icons(icons: str, request: Request) -> Response:
     """后台展示icon(开发用)"""
-    icon_file = Path('icons') / icons
+    icon_file = Path("icons") / icons
     stat = icon_file.stat()
     # 使用弱 ETag，避免跨平台精度问题
     etag = f'W/"{stat.st_mtime_ns}-{stat.st_size}"'

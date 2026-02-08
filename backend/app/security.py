@@ -1,16 +1,16 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 15:08:17
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 17:12:01
- # @ Description:
-'''
-
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 15:08:17
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 17:12:01
+# @ Description:
+"""
 
 __all__ = [
     "verify_password",
     "get_password_hash",
     "create_access_token",
+    "create_refresh_token",
     "get_current_user",
 ]
 
@@ -32,14 +32,14 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 JWT_SECRET = jwt_config.secret_key_value
 JWT_ALGORITHM = jwt_config.algorithm
 ACCESS_TOKEN_EXPIRE_SECONDS = jwt_config.access_token_expire_seconds
+REFRESH_TOKEN_EXPIRE_SECONDS = jwt_config.refresh_token_expire_seconds
 
 
 def decode_token(token: str) -> Optional[dict[str, Any]]:
     """解码 JWT Token"""
     try:
         payload = jwt.decode(
-            token, jwt_config.secret_key_value,
-            algorithms=[jwt_config.algorithm]
+            token, jwt_config.secret_key_value, algorithms=[jwt_config.algorithm]
         )
         return payload
     except JWTError:
@@ -71,22 +71,41 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
-def create_access_token(subject: str,
-                        expires_delta: Optional[timedelta] = None) -> str:
-    """_summary_
+def create_access_token(subject: str, expires_delta: Optional[timedelta] = None) -> str:
+    """创建访问令牌
 
     Args:
-        subject (str): _description_
-        expires_delta (Optional[timedelta], optional): _description_. Defaults to None.
+        subject (str): 用户标识（通常是 username）
+        expires_delta (Optional[timedelta], optional): 过期时间增量. Defaults to None.
 
     Returns:
-        str: _description_
+        str: JWT 访问令牌
     """
     if expires_delta is None:
         expires_delta = timedelta(seconds=ACCESS_TOKEN_EXPIRE_SECONDS)
     expire = datetime.now(timezone.utc) + expires_delta
-    to_encode = {"sub": subject, "exp": expire}
+    to_encode = {"sub": subject, "exp": expire, "type": "access"}
     return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def create_refresh_token(
+    subject: str, expires_delta: Optional[timedelta] = None
+) -> tuple[str, datetime]:
+    """创建刷新令牌
+
+    Args:
+        subject (str): 用户标识（通常是 username）
+        expires_delta (Optional[timedelta], optional): 过期时间增量. Defaults to None.
+
+    Returns:
+        tuple[str, datetime]: (JWT 刷新令牌, 过期时间)
+    """
+    if expires_delta is None:
+        expires_delta = timedelta(seconds=REFRESH_TOKEN_EXPIRE_SECONDS)
+    expire = datetime.now(timezone.utc) + expires_delta
+    to_encode = {"sub": subject, "exp": expire, "type": "refresh"}
+    token = jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    return token, expire
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> User:

@@ -1,10 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 15:08:38
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 16:21:36
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 15:08:38
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 16:21:36
+# @ Description:
+"""
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
@@ -32,7 +32,7 @@ async def list_websites(
 async def create_website(
     payload: WebsiteCreate,
     background_tasks: BackgroundTasks,
-    user: User = Depends(get_current_user)
+    user: User = Depends(get_current_user),
 ) -> WebsiteOut:
     """新建website"""
     record = await Website.new_data(payload=payload, user=user)
@@ -55,9 +55,10 @@ async def get_website(website_id: int) -> WebsiteOut:
 
 @router.put("/{website_id}", response_model=WebsiteOut)
 async def update_website(
-    website_id: int, payload: WebsiteUpdate,
+    website_id: int,
+    payload: WebsiteUpdate,
     background_tasks: BackgroundTasks,
-    user: User = Depends(get_current_user)
+    user: User = Depends(get_current_user),
 ) -> WebsiteOut:
     """更新网址"""
     record = await Website.get_or_none(id=website_id, owner_id=user.id)
@@ -89,8 +90,7 @@ async def update_website(
 
 @router.delete("/{website_id}")
 async def delete_website(
-    website_id: int,
-    user: User = Depends(get_current_user)
+    website_id: int, user: User = Depends(get_current_user)
 ) -> JSONResponse:
     """删除website"""
     record = await Website.get_or_none(id=website_id, owner_id=user.id)

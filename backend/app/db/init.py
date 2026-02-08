@@ -1,12 +1,12 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 14:49:55
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 15:36:03
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 14:49:55
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 15:36:03
+# @ Description:
+"""
 
-__all__ = ['init_db', 'close_db']
+__all__ = ["init_db", "close_db"]
 
 from typing import Dict
 from tortoise import Tortoise
@@ -23,19 +23,16 @@ async def init_db(config: Dict) -> None:
     # 不生成模式，避免约束冲突
     try:
         await Tortoise.generate_schemas(safe=True)
-        superadmin = await User.get_or_none(
-            username=admin.name)
+        superadmin = await User.get_or_none(username=admin.name)
         if not superadmin:
             try:
                 async with in_transaction():
-                    hashed_password = get_password_hash(
-                        f"{admin.password_value}")
+                    hashed_password = get_password_hash(f"{admin.password_value}")
                     await User.create(
-                        username=admin.name,
-                        password_hash=hashed_password
+                        username=admin.name, password_hash=hashed_password
                     )
                     print("Superadmin account created.")
-                    print(f'Superadmin: {admin.name}')
+                    print(f"Superadmin: {admin.name}")
                     print("Superadmin Password: ", admin.password_value)
             except IntegrityError:
                 pass

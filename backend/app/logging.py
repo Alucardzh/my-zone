@@ -33,7 +33,7 @@ NOTSET = 0
 
 def setup_logging(
     logger_name: Optional[str] = None,
-    backup_count: int = 10,    # 保留 10 个备份文件
+    backup_count: int = 10,  # 保留 10 个备份文件
     max_bytes: int = 10 * 1024 * 1024,  # 10 MB 备份大小
     level: int = DEBUG,
 ) -> Logger:

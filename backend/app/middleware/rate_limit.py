@@ -26,10 +26,7 @@ class RateLimiter:
         self.cleanup_task = None
 
     async def is_allowed(
-        self,
-        key: str,
-        limit: int,
-        window: int
+        self, key: str, limit: int, window: int
     ) -> Tuple[bool, Optional[int]]:
         """
         检查是否允许请求
@@ -96,14 +93,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         default_limit: int = 60,
         default_window: int = 60,
         # 特殊路径配置
-        login_limit: int = 5,      # 登录接口：每分钟5次
-        login_window: int = 60,    # 登录接口：1分钟窗口
-        upload_limit: int = 10,    # 上传接口：每分钟10次
-        upload_window: int = 60,   # 上传接口：1分钟窗口
+        login_limit: int = 5,  # 登录接口：每分钟5次
+        login_window: int = 60,  # 登录接口：1分钟窗口
+        upload_limit: int = 10,  # 上传接口：每分钟10次
+        upload_window: int = 60,  # 上传接口：1分钟窗口
         # 白名单IP（不限流）
         whitelist_ips: Optional[list] = None,
         # 启用清理任务
-        enable_cleanup: bool = True
+        enable_cleanup: bool = True,
     ):
         super().__init__(app)
         self.rate_limiter = RateLimiter()
@@ -117,8 +114,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # 启动清理任务
         if enable_cleanup:
-            self.cleanup_task = asyncio.create_task(
-                self.rate_limiter.cleanup())
+            self.cleanup_task = asyncio.create_task(self.rate_limiter.cleanup())
 
         logger.info("Rate limit middleware initialized")
 
@@ -144,15 +140,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # 检查限流
         allowed, retry_after = await self.rate_limiter.is_allowed(
-            key=f"{client_ip}:{rate_limit_type}",
-            limit=limit,
-            window=window
+            key=f"{client_ip}:{rate_limit_type}", limit=limit, window=window
         )
 
         if not allowed:
             logger.warning(
                 "Rate limit exceeded for IP: %s, Path: %s, Type: %s, Retry after: %ds",
-                client_ip, path, rate_limit_type, retry_after
+                client_ip,
+                path,
+                rate_limit_type,
+                retry_after,
             )
 
             raise HTTPException(
@@ -161,14 +158,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     "error": "请求过于频繁，请稍后再试",
                     "retry_after": retry_after,
                     "limit": limit,
-                    "window": window
+                    "window": window,
                 },
                 headers={
                     "Retry-After": str(retry_after),
                     "X-RateLimit-Limit": str(limit),
                     "X-RateLimit-Window": str(window),
-                    "X-RateLimit-Type": rate_limit_type
-                }
+                    "X-RateLimit-Type": rate_limit_type,
+                },
             )
 
         # 添加响应头
@@ -192,7 +189,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return real_ip.strip()
 
         # 回退到客户端IP
-        if hasattr(request, 'client') and request.client:
+        if hasattr(request, "client") and request.client:
             return request.client.host
 
         return "unknown"
@@ -217,10 +214,7 @@ class AdvancedRateLimiter:
         self.fixed_counters: Dict[str, Tuple[int, float]] = {}
 
     async def sliding_window_limit(
-        self,
-        key: str,
-        limit: int,
-        window: int
+        self, key: str, limit: int, window: int
     ) -> Tuple[bool, Optional[int]]:
         """滑动窗口限流"""
         current_time = time.time()
@@ -241,36 +235,30 @@ class AdvancedRateLimiter:
         return True, None
 
     async def token_bucket_limit(
-        self,
-        key: str,
-        capacity: int,
-        refill_rate: float
+        self, key: str, capacity: int, refill_rate: float
     ) -> Tuple[bool, Optional[int]]:
         """令牌桶限流"""
         current_time = time.time()
 
         if key not in self.token_buckets:
-            self.token_buckets[key] = {
-                'tokens': capacity,
-                'last_refill': current_time
-            }
+            self.token_buckets[key] = {"tokens": capacity, "last_refill": current_time}
 
         bucket = self.token_buckets[key]
 
         # 补充令牌
-        time_passed = current_time - bucket['last_refill']
+        time_passed = current_time - bucket["last_refill"]
         tokens_to_add = time_passed * refill_rate
-        bucket['tokens'] = min(capacity, bucket['tokens'] + tokens_to_add)
-        bucket['last_refill'] = current_time
+        bucket["tokens"] = min(capacity, bucket["tokens"] + tokens_to_add)
+        bucket["last_refill"] = current_time
 
         # 检查是否有足够令牌
-        if bucket['tokens'] < 1:
+        if bucket["tokens"] < 1:
             # 计算需要等待的时间
-            wait_time = (1 - bucket['tokens']) / refill_rate
+            wait_time = (1 - bucket["tokens"]) / refill_rate
             return False, int(wait_time) + 1
 
         # 消费令牌
-        bucket['tokens'] -= 1
+        bucket["tokens"] -= 1
         return True, None
 
 

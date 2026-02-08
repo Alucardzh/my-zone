@@ -1,18 +1,19 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 14:49:53
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 15:35:27
- # @ Description:
- '''
-
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 14:49:53
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 15:35:27
+# @ Description:
+"""
 
 __all__ = [
     "User",
+    "RefreshToken",
     "Category",
     "Website",
 ]
 from typing import List, Dict, Union
+from datetime import datetime
 from tortoise import fields
 from tortoise.models import Model
 from tortoise.expressions import Q
@@ -24,6 +25,7 @@ SORT_RULE = ["-sort_order", "created_at"]
 
 class User(Model):
     """用户模型"""
+
     id = fields.IntField(pk=True)
     username = fields.CharField(max_length=64, unique=True, index=True)
     password_hash = fields.CharField(max_length=255)
@@ -31,11 +33,49 @@ class User(Model):
 
     class Meta:
         """用户模型元数据"""
+
         table = "users"
+
+
+class RefreshToken(Model):
+    """RefreshToken 模型 - 用于存储可撤销的刷新令牌"""
+
+    id = fields.IntField(pk=True)
+    token = fields.CharField(max_length=512, unique=True, index=True)
+    user: fields.ForeignKeyRelation[User] = fields.ForeignKeyField(
+        "models.User", related_name="refresh_tokens", on_delete=fields.CASCADE
+    )
+    expires_at = fields.DatetimeField()
+    created_at = fields.DatetimeField(auto_now_add=True)
+    revoked = fields.BooleanField(default=False)
+
+    class Meta:
+        """RefreshToken 模型元数据"""
+
+        table = "refresh_tokens"
+
+    @classmethod
+    async def create_token(cls, token: str, user: User, expires_at) -> "RefreshToken":
+        """创建新的 refresh token"""
+        return await cls.create(token=token, user=user, expires_at=expires_at)
+
+    @classmethod
+    async def get_valid_token(cls, token: str) -> Union["RefreshToken", None]:
+        """获取有效的 refresh token"""
+        record = await cls.get_or_none(token=token)
+        if record is None or record.revoked or record.expires_at < datetime.now():
+            return None
+        return record
+
+    async def revoke(self):
+        """撤销当前 token"""
+        self.revoked = True
+        await self.save()
 
 
 class Category(Model):
     """分类模型"""
+
     id = fields.IntField(pk=True)
     name = fields.CharField(max_length=64, unique=True, index=True)
     description = fields.TextField(null=True)
@@ -48,6 +88,7 @@ class Category(Model):
 
     class Meta:
         """分类模型元数据"""
+
         table = "categories"
 
     @classmethod
@@ -73,14 +114,17 @@ class Category(Model):
     async def dumpdata(cls, user: User) -> List[Dict]:
         """导出分类数据"""
         data = await cls.filter(created_user=user).distinct().all()
-        return [{
-            "id": c.id,
-            "name": c.name,
-            "description": c.description,
-            "icon": c.icon,
-            "sort_order": c.sort_order,
-            "created_at": c.created_at.isoformat() if c.created_at else None
-        } for c in data]
+        return [
+            {
+                "id": c.id,
+                "name": c.name,
+                "description": c.description,
+                "icon": c.icon,
+                "sort_order": c.sort_order,
+                "created_at": c.created_at.isoformat() if c.created_at else None,
+            }
+            for c in data
+        ]
 
     @classmethod
     async def new_data(
@@ -94,12 +138,13 @@ class Category(Model):
             description=payload.description,
             icon=payload.icon,
             sort_order=payload.sort_order,
-            created_user=user
+            created_user=user,
         )
 
 
 class Website(Model):
     """网站模型"""
+
     id = fields.IntField(pk=True)
     name = fields.CharField(max_length=128, index=True)
     url = fields.CharField(max_length=255)
@@ -108,8 +153,7 @@ class Website(Model):
     sort_order = fields.IntField(default=0)
     icon = fields.CharField(max_length=255, default="default.webp")
     category = fields.ForeignKeyField(
-        "models.Category", related_name="websites",
-        on_delete=fields.RESTRICT, null=True
+        "models.Category", related_name="websites", on_delete=fields.RESTRICT, null=True
     )
     owner: fields.ForeignKeyRelation[User] = fields.ForeignKeyField(
         "models.User", related_name="websites", on_delete=fields.CASCADE
@@ -119,23 +163,27 @@ class Website(Model):
 
     class Meta:
         """网站模型元数据"""
+
         table = "websites"
 
     @classmethod
     async def dumpdata(cls, user: User) -> List[Dict]:
         """导出网址数据"""
         data = await cls.filter(owner_id=user.id).all()
-        return [{
-            "id": w.id,
-            "name": w.name,
-            "url": str(w.url),
-            "back_url": str(w.back_url) if w.back_url else None,
-            "description": w.description,
-            "sort_order": w.sort_order,
-            "icon": w.icon,
-            "category_id": w.category_id,
-            "created_at": w.created_at.isoformat() if w.created_at else None
-        } for w in data]
+        return [
+            {
+                "id": w.id,
+                "name": w.name,
+                "url": str(w.url),
+                "back_url": str(w.back_url) if w.back_url else None,
+                "description": w.description,
+                "sort_order": w.sort_order,
+                "icon": w.icon,
+                "category_id": w.category_id,
+                "created_at": w.created_at.isoformat() if w.created_at else None,
+            }
+            for w in data
+        ]
 
     @classmethod
     async def new_data(
@@ -159,7 +207,7 @@ class Website(Model):
         )
 
     @classmethod
-    async def list_websites(cls, q: str = "", cid: int = 0) -> List['Website']:
+    async def list_websites(cls, q: str = "", cid: int = 0) -> List["Website"]:
         """查询网址列表"""
         f = Q()
         if q:

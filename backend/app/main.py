@@ -1,10 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-09-30 14:43:45
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 17:05:32
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-09-30 14:43:45
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 17:05:32
+# @ Description:
+"""
 
 from typing import AsyncGenerator, Dict
 from contextlib import asynccontextmanager
@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await close_db()
     # 清理资源
 
+
 app = FastAPI(lifespan=lifespan, title="MyNavi API", version="0.1.0")
 
 # 添加限流中间件（如果启用）
@@ -48,7 +49,7 @@ if rate_limit_config.enabled:
         upload_limit=rate_limit_config.upload_limit,
         upload_window=rate_limit_config.upload_window,
         whitelist_ips=rate_limit_config.get_whitelist_ips(),
-        enable_cleanup=rate_limit_config.enable_cleanup
+        enable_cleanup=rate_limit_config.enable_cleanup,
     )
 
 app.add_middleware(AuthMiddleware)
@@ -75,4 +76,5 @@ async def health_check() -> Dict:
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)

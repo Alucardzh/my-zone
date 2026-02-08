@@ -1,10 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-10-09 12:24:02
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-10 16:52:59
- # @ Description:
- '''
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-10-09 12:24:02
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-10 16:52:59
+# @ Description:
+"""
 
 __all__ = ["download_favicon", "restore_data"]
 
@@ -23,10 +23,7 @@ logger = setup_logging(logger_name=__name__, level=INFO, backup_count=1)
 
 
 async def get_favicon(
-    favicon_url: str,
-    filename: str,
-    file_path: str,
-    website: Website
+    favicon_url: str, filename: str, file_path: str, website: Website
 ) -> None:
     """下载图标"""
     async with httpx.AsyncClient(timeout=10.0) as client:
@@ -34,7 +31,7 @@ async def get_favicon(
             response = await client.get(favicon_url)
             if response.status_code == 200:
                 # 保存文件
-                async with aiofiles.open(file_path, 'wb') as f:
+                async with aiofiles.open(file_path, "wb") as f:
                     await f.write(response.content)
 
                 # 设置文件权限为777
@@ -48,7 +45,9 @@ async def get_favicon(
                 await website.save()
                 logger.info("网站 %s 的图标已保存: %s", website.id, website.icon)
             else:
-                raise HTTPException(status_code=response.status_code, detail="下载网站图标失败")
+                raise HTTPException(
+                    status_code=response.status_code, detail="下载网站图标失败"
+                )
         except HTTPException as e:
             logger.error("下载网站 %s 的图标时出错: %s", website.id, e)
 
@@ -78,13 +77,17 @@ async def download_favicon(website_id: int):
         # 如果主URL获取favicon失败，且存在back_url，则尝试back_url
         if not favicon_url and w.back_url:
             logger.info(
-                "尝试使用备用链接获取网站 %s 的图标: %s", website_id, w.back_url)
+                "尝试使用备用链接获取网站 %s 的图标: %s", website_id, w.back_url
+            )
             favicon_url = await get_favicon_url(str(w.back_url))
         if favicon_url:
             # 下载favicon
             await get_favicon(
-                favicon_url=favicon_url, filename=filename,
-                file_path=file_path, website=w)
+                favicon_url=favicon_url,
+                filename=filename,
+                file_path=file_path,
+                website=w,
+            )
         else:
             w.icon = "default.webp"
             await w.save()
@@ -101,10 +104,10 @@ async def get_favicon_url(base_url: str) -> str | None:
     async with httpx.AsyncClient(timeout=10.0) as client:
         # 首先尝试常见的favicon路径
         common_paths = [
-            '/favicon.ico',
-            '/favicon.png',
-            '/apple-touch-icon.png',
-            '/apple-touch-icon-precomposed.png'
+            "/favicon.ico",
+            "/favicon.png",
+            "/apple-touch-icon.png",
+            "/apple-touch-icon-precomposed.png",
         ]
 
         for path in common_paths:
@@ -128,8 +131,7 @@ async def restore_data(data: Dict, user: User) -> None:
     for cat_data in data.get("categories", []):
         # 检查是否已存在同名分类
         existing_category = await Category.filter(
-            name=cat_data["name"],
-            websites__owner_id=user.id
+            name=cat_data["name"], websites__owner_id=user.id
         ).first()
 
         if not existing_category:
@@ -138,7 +140,7 @@ async def restore_data(data: Dict, user: User) -> None:
                 description=cat_data.get("description"),
                 icon=cat_data.get("icon", "bookmark"),
                 sort_order=cat_data.get("sort_order", 0),
-                created_user=user
+                created_user=user,
             )
             cid_mapping[cat_data["id"]] = new_category.id
             imported_categories += 1
@@ -150,8 +152,7 @@ async def restore_data(data: Dict, user: User) -> None:
     for w in data.get("websites", []):
         # 检查是否已存在同名网站
         existing_website = await Website.filter(
-            name=w["name"],
-            owner_id=user.id
+            name=w["name"], owner_id=user.id
         ).first()
 
         if not existing_website:
@@ -169,7 +170,7 @@ async def restore_data(data: Dict, user: User) -> None:
                 is_public=w.get("is_public", True),
                 icon=w.get("icon"),
                 category_id=category_id,
-                owner=user
+                owner=user,
             )
             imported_website_ids.append(new_website.id)
 

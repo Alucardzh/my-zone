@@ -1,11 +1,10 @@
-'''
- # @ Author: Alucard
- # @ Create Time: 2025-10-13 12:58:56
- # @ Modified by: Alucard
- # @ Modified time: 2025-10-16 13:26:27
- # @ Description: 认证中间件
- '''
-
+"""
+# @ Author: Alucard
+# @ Create Time: 2025-10-13 12:58:56
+# @ Modified by: Alucard
+# @ Modified time: 2025-10-16 13:26:27
+# @ Description: 认证中间件
+"""
 
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware

@@ -5,7 +5,7 @@ import { ref } from 'vue'
 export type CardDisplayMode = 'card' | 'mini' | 'aggregate'
 
 export const useUIStore = defineStore('ui', () => {
-  const isSidebarCollapsed = ref(false)
+  const isSidebarCollapsed = ref(true) // 默认收起
   const isEditMode = ref(false)
   const cardDisplayMode = ref<CardDisplayMode>('card')
 
