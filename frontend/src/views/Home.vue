@@ -8,23 +8,23 @@
     ]">
       <button
         :class="[
-          'flex items-center gap-2 rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors',
+          'btn-primary flex items-center gap-2',
           uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'px-3 py-1.5' 
-            : 'px-4 py-2'
+            ? 'px-3.5 py-2' 
+            : 'px-4 py-2.5'
         ]"
         @click="showAddCategoryDialog = true"
       >
         <span :class="[
           'material-symbols-outlined',
           uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'text-lg' 
+            ? 'text-lg'
             : 'text-xl'
         ]">add</span>
         <span :class="[
           'font-medium',
           uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'text-sm' 
+            ? 'text-sm'
             : ''
         ]">添加分类</span>
       </button>
@@ -32,11 +32,11 @@
 
     <!-- Aggregate Mode: All websites grouped by category -->
     <template v-if="uiStore.cardDisplayMode === 'aggregate'">
-      <div class="flex flex-wrap gap-2">
-        <template v-for="categoryGroup in aggregateCategoryGroups" :key="categoryGroup.categoryId">
+      <div class="flex flex-wrap gap-2.5">
+        <template v-for="(categoryGroup, groupIndex) in aggregateCategoryGroups" :key="categoryGroup.categoryId">
           <div :class="[
-            'rounded-lg p-2 inline-flex',
-            getCategoryBackgroundClass(categoryGroup.categoryId)
+            'bento-tray rounded-2xl p-2 inline-flex',
+            `cat-accent-${(groupIndex % 8) + 1}`
           ]"
           style="min-width: fit-content; max-width: 100%;"
           >
@@ -64,11 +64,10 @@
                 <!-- Add Website Button (Edit Mode) -->
                 <div v-if="uiStore.isEditMode" class="flex-shrink-0" style="width: 80px;">
                   <button
-                    class="group flex aspect-square flex-col items-center justify-center rounded-lg border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-primary dark:hover:border-primary transition-all p-1.5 w-full"
-                    :class="getCategoryBackgroundClass(categoryGroup.categoryId)"
+                    class="group flex aspect-square flex-col items-center justify-center rounded-xl border-2 border-dashed border-stone-300/70 dark:border-zinc-700 hover:border-primary transition-all p-1.5 w-full"
                     @click="() => handleAddWebsite(categoryGroup.categoryId)"
                   >
-                    <span class="material-symbols-outlined text-2xl text-slate-400 dark:text-slate-600 group-hover:text-primary">
+                    <span class="material-symbols-outlined text-2xl text-stone-400 dark:text-zinc-600 group-hover:text-primary">
                       add
                     </span>
                   </button>
@@ -110,14 +109,14 @@
       v-if="searchQuery && hasNoResults"
       class="flex flex-col items-center justify-center py-20"
     >
-      <span class="material-symbols-outlined text-6xl text-slate-300 dark:text-slate-700 mb-4">
+      <span class="material-symbols-outlined text-6xl text-stone-300 dark:text-zinc-700 mb-4">
         search_off
       </span>
-      <h3 class="text-xl font-semibold text-slate-600 dark:text-slate-400 mb-2">
-        No results found
+      <h3 class="text-xl font-semibold text-stone-600 dark:text-zinc-400 mb-2">
+        没有找到相关网站
       </h3>
-      <p class="text-slate-500 dark:text-slate-500">
-        Try searching with different keywords
+      <p class="text-stone-500 dark:text-zinc-500">
+        换个关键词试试看
       </p>
     </div>
 
@@ -127,27 +126,27 @@
         v-if="showAddCategoryDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
       >
-        <div class="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-md w-full p-6">
-          <h3 class="text-xl font-bold text-slate-900 dark:text-white mb-4">
+        <div class="bento-card max-w-md w-full p-6">
+          <h3 class="text-xl font-bold text-stone-900 dark:text-zinc-50 mb-4">
             添加新分类
           </h3>
           <div class="space-y-4">
             <!-- 分类名称 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 分类名称 <span class="text-red-500">*</span>
               </label>
               <input
                 v-model="newCategory.name"
                 type="text"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="例如：生产力工具"
               />
             </div>
             
             <!-- 选择图标 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 选择图标（可选）
               </label>
               <IconPicker v-model="newCategory.icon" />
@@ -158,14 +157,14 @@
             
             <!-- 排序 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 排序（数字越大越靠前）
               </label>
               <input
                 v-model.number="newCategory.sort_order"
                 type="number"
                 min="0"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="0"
               />
             </div>
@@ -173,14 +172,14 @@
           <div class="flex gap-3 mt-6">
             <button
               type="button"
-              class="flex-1 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              class="btn-secondary flex-1 px-4 py-2.5"
               @click="showAddCategoryDialog = false"
             >
               取消
             </button>
             <button
               type="button"
-              class="flex-1 px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="btn-primary flex-1 px-4 py-2.5"
               :disabled="!newCategory.name"
               @click="handleCreateCategory"
             >
@@ -197,33 +196,33 @@
         v-if="showWebsiteDialog"
         class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
       >
-        <div class="bg-white dark:bg-slate-900 rounded-xl shadow-xl max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
-          <h3 class="text-xl font-bold text-slate-900 dark:text-white mb-4">
+        <div class="bento-card max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
+          <h3 class="text-xl font-bold text-stone-900 dark:text-zinc-50 mb-4">
             {{ editingWebsite ? '编辑网站' : '添加网站' }}
           </h3>
           <div class="space-y-4">
             <!-- 网站名称 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 网站名称 <span class="text-red-500">*</span>
               </label>
               <input
                 v-model="websiteForm.name"
                 type="text"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="例如：Google"
               />
             </div>
             
             <!-- 主链接 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 网站地址 <span class="text-red-500">*</span>
               </label>
               <input
                 v-model="websiteForm.url"
                 type="url"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="https://example.com"
                 @blur="normalizeUrl('url')"
               />
@@ -231,13 +230,13 @@
             
             <!-- 备用链接 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 备用链接（可选）
               </label>
               <input
                 v-model="websiteForm.back_url"
                 type="url"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="https://backup.example.com"
                 @blur="normalizeUrl('back_url')"
               />
@@ -248,7 +247,7 @@
             
             <!-- 描述 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 描述（可选）
               </label>
               <textarea
@@ -261,12 +260,12 @@
             
             <!-- 选择分类 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 所属分类
               </label>
               <select
                 v-model="currentCategoryId"
-                class="form-select w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-select w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
               >
                 <option :value="0">不改动</option>
                 <option
@@ -281,14 +280,14 @@
             
             <!-- 排序 -->
             <div>
-              <label class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-2">
+              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
                 排序（数字越大越靠前）
               </label>
               <input
                 v-model.number="websiteForm.sort_order"
                 type="number"
                 min="0"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
                 placeholder="0"
               />
             </div>
@@ -296,14 +295,14 @@
           <div class="flex gap-3 mt-6">
             <button
               type="button"
-              class="flex-1 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              class="btn-secondary flex-1 px-4 py-2.5"
               @click="closeWebsiteDialog"
             >
               取消
             </button>
             <button
               type="button"
-              class="flex-1 px-4 py-2 rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              class="btn-primary flex-1 px-4 py-2.5"
               :disabled="!websiteForm.name || !websiteForm.url"
               @click="handleSaveWebsite"
             >
@@ -362,19 +361,6 @@ const aggregateCategoryGroups = computed<CategoryGroup[]>(() => {
   })
   return groups
 })
-
-// 获取分类背景色类（灰白间隔）
-const getCategoryBackgroundClass = (categoryId?: number) => {
-  if (!categoryId) return 'bg-white dark:bg-slate-900'
-  
-  const categoryIndex = categories.value.findIndex(cat => cat.id === categoryId)
-  if (categoryIndex === -1) return 'bg-white dark:bg-slate-900'
-  
-  // 灰白间隔：偶数索引为白色，奇数索引为灰色
-  return categoryIndex % 2 === 0
-    ? 'bg-white dark:bg-slate-900'
-    : 'bg-slate-50 dark:bg-slate-800'
-}
 
 // 拖拽排序相关
 const sortableCategories = computed({

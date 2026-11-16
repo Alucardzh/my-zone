@@ -1,65 +1,84 @@
 <template>
   <aside
     :class="[
-      'sticky top-0 h-screen flex-shrink-0 flex flex-col transition-all duration-300 rounded-xl',
-      'glass-card border border-slate-200/50 dark:border-slate-700/50 border-r-0 border-t-0 border-b-0',
-      'ml-3 mt-5',
-      uiStore.isSidebarCollapsed ? 'w-16 px-2' : 'w-64 px-3'
+      'sticky top-0 h-screen flex-shrink-0 flex flex-col border-r border-stone-200/80 dark:border-zinc-800 transition-all duration-300',
+      'bg-surface-light/70 dark:bg-surface-dark/50 backdrop-blur-sm',
+      uiStore.isSidebarCollapsed ? 'w-[72px] px-3' : 'w-64 px-4'
     ]"
   >
     <!-- Logo 和折叠按钮 - 固定在顶部 -->
-    <div class="flex items-center justify-between py-4 flex-shrink-0">
-      <div v-if="!uiStore.isSidebarCollapsed" class="flex items-center gap-2.5 px-1">
-        <div class="flex items-center justify-center size-8 rounded-xl bg-gradient-to-br from-primary to-primary/80 text-white shadow-lg shadow-primary/30">
-          <span class="material-symbols-outlined text-xl">bookmark</span>
-        </div>
-        <h1 class="text-lg font-bold text-slate-900 dark:text-white">麦粽</h1>
+    <div :class="['flex items-center gap-3 h-16 flex-shrink-0', uiStore.isSidebarCollapsed ? 'justify-center' : '']">
+      <div class="brand-mark flex items-center justify-center size-9 flex-shrink-0">
+        <span class="material-symbols-outlined text-xl">eco</span>
+      </div>
+      <div v-if="!uiStore.isSidebarCollapsed" class="flex-1 min-w-0">
+        <h1 class="text-base font-bold text-stone-900 dark:text-zinc-50 leading-tight">麦粽</h1>
+        <p class="text-[11px] text-stone-400 dark:text-zinc-500 tracking-widest">MY · ZONE</p>
       </div>
 
       <!-- 折叠/展开按钮 -->
       <button
         :class="[
-          'flex items-center justify-center rounded-xl transition-all duration-300',
+          'flex items-center justify-center rounded-full transition-all duration-300 touch-target',
           uiStore.isSidebarCollapsed
-            ? 'mx-auto size-10 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 text-slate-600 dark:text-slate-400'
-            : 'size-8 bg-slate-100/50 dark:bg-slate-800/50 hover:bg-slate-200/50 dark:hover:bg-slate-700/50 text-slate-600 dark:text-slate-400'
+            ? 'hidden'
+            : 'size-9 text-stone-400 hover:text-stone-700 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-stone-200/70 dark:hover:bg-zinc-800'
         ]"
         @click="uiStore.toggleSidebar()"
-        :title="uiStore.isSidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+        title="收起侧边栏"
       >
-        <span class="material-symbols-outlined" :class="uiStore.isSidebarCollapsed ? 'text-xl' : 'text-lg'">
-          {{ uiStore.isSidebarCollapsed ? 'menu_open' : 'menu' }}
-        </span>
+        <span class="material-symbols-outlined text-lg">menu</span>
       </button>
     </div>
 
-    <!-- Navigation - 可滚动区域 -->
-    <nav class="space-y-1.5 flex-1 overflow-y-auto py-2">
+    <!-- 展开态的收起按钮位（收起时用底部按钮） -->
+    <button
+      v-if="uiStore.isSidebarCollapsed"
+      class="mx-auto mb-2 flex items-center justify-center size-10 rounded-full text-stone-400 hover:text-stone-700 dark:text-zinc-500 dark:hover:text-zinc-200 hover:bg-stone-200/70 dark:hover:bg-zinc-800 transition-all touch-target"
+      @click="uiStore.toggleSidebar()"
+      title="展开侧边栏"
+    >
+      <span class="material-symbols-outlined text-xl">menu_open</span>
+    </button>
+
+    <!-- Navigation - 可滚动区域，每个分类一个便当色点 -->
+    <nav :class="['space-y-1 flex-1 overflow-y-auto pb-2', uiStore.isSidebarCollapsed ? 'pt-1' : 'py-2']">
       <div
-        v-for="category in websitesStore.categories"
+        v-for="(category, index) in websitesStore.categories"
         :key="category.id"
         class="group relative"
       >
         <a
           :href="`#category-${category.id}`"
           :class="[
-            'flex items-center rounded-xl transition-all duration-300 relative overflow-hidden',
-            uiStore.isSidebarCollapsed ? 'justify-center py-2.5' : 'gap-2.5 px-3 py-2.5',
+            `cat-accent-${(index % 8) + 1}`,
+            'flex items-center rounded-full transition-all duration-200',
+            uiStore.isSidebarCollapsed ? 'justify-center mx-auto size-11' : 'gap-2.5 px-3 py-2.5',
             activeCategory === category.id
-              ? 'bg-gradient-to-r from-primary/20 to-primary/10 text-primary dark:from-primary/30 dark:to-primary/20 shadow-sm'
-              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-slate-800/80'
+              ? 'cat-chip font-semibold shadow-sm'
+              : 'text-stone-600 dark:text-zinc-400 hover:bg-stone-200/60 dark:hover:bg-zinc-800/70'
           ]"
           :title="uiStore.isSidebarCollapsed ? category.name : ''"
           @click.prevent="scrollToCategory(category.id)"
         >
-          <!-- Hover Glow Effect (非收起模式) -->
-          <div v-if="!uiStore.isSidebarCollapsed && activeCategory !== category.id" class="absolute inset-0 bg-gradient-to-r from-primary/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
+          <!-- 分类色点（便当格子的颜色标记） -->
+          <span
+            v-if="!uiStore.isSidebarCollapsed"
+            class="cat-dot size-2.5 rounded-full flex-shrink-0"
+            :class="{ 'opacity-30': websitesStore.isCategoryHidden(category.id) }"
+          ></span>
 
-          <span class="material-symbols-outlined relative z-10" :class="uiStore.isSidebarCollapsed ? 'text-xl' : 'text-lg'">
+          <span
+            class="material-symbols-outlined flex-shrink-0"
+            :class="[
+              uiStore.isSidebarCollapsed ? 'text-xl' : 'text-lg',
+              activeCategory === category.id ? '' : 'text-stone-400 dark:text-zinc-500 group-hover:text-stone-600 dark:group-hover:text-zinc-300'
+            ]"
+          >
             {{ category.icon || 'folder' }}
           </span>
 
-          <span v-if="!uiStore.isSidebarCollapsed" class="flex-1 font-medium relative z-10 text-sm">
+          <span v-if="!uiStore.isSidebarCollapsed" class="flex-1 text-sm truncate">
             {{ category.name }}
           </span>
 
@@ -67,10 +86,10 @@
           <button
             v-if="!uiStore.isSidebarCollapsed"
             :class="[
-              'flex items-center justify-center size-6 rounded-lg transition-all duration-300 relative z-10',
+              'flex items-center justify-center size-6 rounded-full transition-all duration-200',
               websitesStore.isCategoryHidden(category.id)
-                ? 'text-slate-400 hover:text-slate-600 dark:text-slate-500 dark:hover:text-slate-300 opacity-60 hover:opacity-100'
-                : 'text-slate-500 hover:text-primary dark:text-slate-400 dark:hover:text-primary opacity-0 group-hover:opacity-100'
+                ? 'text-stone-400 hover:text-stone-600 dark:text-zinc-500 dark:hover:text-zinc-300 opacity-60 hover:opacity-100'
+                : 'text-stone-400 hover:text-stone-700 dark:text-zinc-500 dark:hover:text-zinc-200 opacity-0 group-hover:opacity-100'
             ]"
             :title="websitesStore.isCategoryHidden(category.id) ? '显示分类' : '隐藏分类'"
             @click.prevent.stop="websitesStore.toggleCategoryVisibility(category.id)"
@@ -83,9 +102,12 @@
       </div>
     </nav>
 
-    <!-- 底部装饰条 -->
-    <div v-if="!uiStore.isSidebarCollapsed" class="flex-shrink-0 px-3 pb-4">
-      <div class="h-1 rounded-full bg-gradient-to-r from-primary/50 via-primary to-primary/50"></div>
+    <!-- 底部：麦穗装饰点 -->
+    <div v-if="!uiStore.isSidebarCollapsed" class="flex-shrink-0 flex items-center gap-1.5 px-3 pb-5">
+      <span class="size-1.5 rounded-full bg-wheat-300 dark:bg-wheat-500/60"></span>
+      <span class="size-1.5 rounded-full bg-wheat-400/80 dark:bg-wheat-500/40"></span>
+      <span class="size-1.5 rounded-full bg-wheat-400/50 dark:bg-wheat-500/25"></span>
+      <span class="ml-auto text-[11px] text-stone-300 dark:text-zinc-600">我的地盘我做主</span>
     </div>
   </aside>
 </template>
@@ -112,4 +134,3 @@ onMounted(() => {
   uiStore.initUI()
 })
 </script>
-

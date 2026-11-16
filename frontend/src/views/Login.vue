@@ -1,48 +1,49 @@
 <template>
-  <div class="min-h-screen relative overflow-hidden bg-gradient-to-br from-blue-500 via-cyan-500 to-teal-500">
-    <!-- Animated Background Elements -->
-    <div class="absolute inset-0 overflow-hidden">
-      <div class="absolute -top-1/2 -left-1/2 w-full h-full bg-gradient-to-br from-cyan-400/30 to-blue-600/30 rounded-full blur-3xl animate-pulse"></div>
-      <div class="absolute -bottom-1/2 -right-1/2 w-full h-full bg-gradient-to-tl from-teal-400/30 to-cyan-600/30 rounded-full blur-3xl animate-pulse" style="animation-delay: 1s;"></div>
+  <div class="min-h-screen relative overflow-hidden bg-background-light dark:bg-background-dark transition-colors">
+    <!-- 便当盒装饰色块 -->
+    <div class="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+      <div class="absolute -top-16 -left-16 size-72 rounded-[2.5rem] bg-primary-200/40 dark:bg-primary-800/20 -rotate-6"></div>
+      <div class="absolute top-1/4 -right-20 size-80 rounded-[2.5rem] bg-wheat-200/50 dark:bg-wheat-500/10 rotate-6"></div>
+      <div class="absolute -bottom-24 left-1/3 size-80 rounded-[2.5rem] bg-stone-200/50 dark:bg-zinc-800/40 rotate-3"></div>
     </div>
 
     <!-- Main Content -->
     <div class="relative min-h-screen flex items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
       <div class="w-full max-w-md">
         <!-- Logo Section -->
-        <div class="text-center mb-8 animate-slide-up">
-          <div class="inline-flex items-center justify-center w-20 h-20 mb-6 rounded-2xl bg-white/20 backdrop-blur-xl border border-white/30 shadow-2xl">
-            <span class="material-symbols-outlined text-5xl text-white">bookmark</span>
+        <div class="flex flex-col items-center text-center mb-8 animate-slide-up">
+          <div class="brand-mark flex items-center justify-center size-16 mb-5">
+            <span class="material-symbols-outlined text-4xl">eco</span>
           </div>
-          <h1 class="text-4xl font-bold text-white mb-3 tracking-tight">
-            MyZone
+          <h1 class="text-3xl font-bold text-stone-900 dark:text-zinc-50 mb-2 tracking-tight">
+            麦粽 MyZone
           </h1>
-          <p class="text-white/80 text-lg">
-            您的个人导航空间
+          <p class="text-stone-500 dark:text-zinc-400">
+            我的个人导航空间
           </p>
         </div>
 
         <!-- Login Form Card -->
-        <div class="glass-card p-8 md:p-10 animate-slide-up" style="animation-delay: 0.1s;">
-          <form @submit.prevent="handleSubmit" class="space-y-6">
+        <div class="bento-card rounded-3xl p-8 md:p-10 animate-slide-up" style="animation-delay: 0.1s;">
+          <form @submit.prevent="handleSubmit" class="space-y-5">
             <!-- Username Input -->
             <div class="space-y-2">
               <label
                 for="username"
-                class="block text-sm font-semibold text-slate-700 dark:text-slate-200"
+                class="block text-sm font-semibold text-stone-700 dark:text-zinc-300"
               >
                 用户名
               </label>
               <div class="relative">
                 <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                  <span class="material-symbols-outlined text-slate-400 text-xl">person</span>
+                  <span class="material-symbols-outlined text-stone-400 dark:text-zinc-500 text-xl">person</span>
                 </div>
                 <input
                   id="username"
                   v-model="formData.username"
                   type="text"
                   required
-                  class="glass-input w-full pl-12 pr-4 py-3.5 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-primary/50"
+                  class="bento-input w-full pl-12 pr-4 py-3.5 rounded-full"
                   placeholder="请输入用户名"
                   :disabled="authStore.isLoading"
                 />
@@ -53,26 +54,26 @@
             <div class="space-y-2">
               <label
                 for="password"
-                class="block text-sm font-semibold text-slate-700 dark:text-slate-200"
+                class="block text-sm font-semibold text-stone-700 dark:text-zinc-300"
               >
                 密码
               </label>
               <div class="relative">
                 <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                  <span class="material-symbols-outlined text-slate-400 text-xl">lock</span>
+                  <span class="material-symbols-outlined text-stone-400 dark:text-zinc-500 text-xl">lock</span>
                 </div>
                 <input
                   id="password"
                   v-model="formData.password"
                   :type="showPassword ? 'text' : 'password'"
                   required
-                  class="glass-input w-full pl-12 pr-12 py-3.5 rounded-xl text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-slate-500 focus:ring-2 focus:ring-primary/50"
+                  class="bento-input w-full pl-12 pr-12 py-3.5 rounded-full"
                   placeholder="请输入密码"
                   :disabled="authStore.isLoading"
                 />
                 <button
                   type="button"
-                  class="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors touch-target"
+                  class="absolute inset-y-0 right-0 pr-4 flex items-center text-stone-400 hover:text-stone-600 dark:text-zinc-500 dark:hover:text-zinc-300 transition-colors touch-target"
                   @click="showPassword = !showPassword"
                 >
                   <span class="material-symbols-outlined text-xl">
@@ -85,7 +86,7 @@
             <!-- Error Message -->
             <div
               v-if="authStore.error || validationError"
-              class="p-4 rounded-xl bg-red-50/90 dark:bg-red-900/30 backdrop-blur-sm border border-red-200/50 dark:border-red-800/50 text-red-600 dark:text-red-400 text-sm animate-fade-in"
+              class="p-4 rounded-2xl bg-red-50 dark:bg-red-900/30 border border-red-200/70 dark:border-red-800/50 text-red-600 dark:text-red-400 text-sm animate-fade-in"
             >
               <div class="flex items-start gap-3">
                 <span class="material-symbols-outlined text-xl mt-0.5">error</span>
@@ -96,7 +97,7 @@
             <!-- Submit Button -->
             <button
               type="submit"
-              class="w-full glass-btn-primary py-4 px-6 rounded-xl font-semibold text-base touch-target flex items-center justify-center gap-3 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
+              class="btn-primary w-full rounded-full py-3.5 px-6 font-semibold text-base touch-target flex items-center justify-center gap-3"
               :disabled="authStore.isLoading"
             >
               <span v-if="authStore.isLoading" class="material-symbols-outlined animate-spin text-2xl">progress_activity</span>
@@ -105,10 +106,10 @@
           </form>
 
           <!-- Theme Toggle -->
-          <div class="mt-8 pt-6 border-t border-slate-200/50 dark:border-slate-700/50">
+          <div class="mt-8 pt-6 border-t border-stone-200/80 dark:border-zinc-800">
             <div class="flex justify-center">
               <button
-                class="flex items-center gap-2.5 px-5 py-2.5 rounded-xl glass-btn-secondary text-sm font-medium touch-target"
+                class="btn-secondary flex items-center gap-2.5 px-5 py-2.5 rounded-full text-sm font-medium touch-target"
                 @click="themeStore.toggleTheme()"
               >
                 <span class="material-symbols-outlined text-lg">
@@ -122,8 +123,8 @@
 
         <!-- Footer -->
         <div class="mt-8 text-center animate-slide-up" style="animation-delay: 0.2s;">
-          <p class="text-white/60 text-sm">
-            © 2025 MyZone. All rights reserved.
+          <p class="text-stone-400 dark:text-zinc-600 text-sm">
+            © 2025 麦粽 MyZone · 我的地盘我做主
           </p>
         </div>
       </div>
@@ -190,25 +191,3 @@ onMounted(() => {
   }
 })
 </script>
-
-<style scoped>
-@keyframes spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.animate-spin {
-  animation: spin 1s linear infinite;
-}
-
-/* Mobile responsive adjustments */
-@media (max-width: 640px) {
-  .glass-card {
-    padding: 1.5rem !important;
-  }
-}
-</style>

@@ -1,11 +1,11 @@
 <template>
-  <header class="flex-shrink-0 z-10 flex items-center justify-between px-4 sm:px-6 lg:px-8 py-3 sm:py-4 glass-card border-b border-slate-200/50 dark:border-slate-700/50 mx-3 mt-5 rounded-xl">
+  <header class="flex-shrink-0 z-10 flex items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 h-16 border-b border-stone-200/80 dark:border-zinc-800">
     <!-- Search -->
     <div class="flex items-center gap-2 sm:gap-3 flex-1 max-w-xl">
       <!-- Search Mode Selector -->
       <select
         v-model="searchMode"
-        class="form-select rounded-xl border-slate-300 bg-white/80 dark:bg-slate-800/80 text-slate-900 dark:text-white text-sm py-2.5 pl-3 pr-8 font-medium backdrop-blur-sm border-slate-200/50 dark:border-slate-700/50 focus:ring-2 focus:ring-primary/50 transition-all hidden sm:block"
+        class="bento-input form-select rounded-full py-2.5 pl-4 pr-8 text-sm font-medium cursor-pointer hidden sm:block flex-shrink-0"
       >
         <option value="local">本地</option>
         <option value="baidu">百度</option>
@@ -16,7 +16,7 @@
       <button
         v-if="searchMode !== 'local'"
         @click="cycleSearchMode"
-        class="sm:hidden flex items-center justify-center w-10 h-10 rounded-xl bg-primary/10 text-primary hover:bg-primary/20 transition-colors touch-target"
+        class="sm:hidden flex items-center justify-center w-10 h-10 rounded-full bg-primary/10 text-primary hover:bg-primary/20 transition-colors touch-target"
         :title="searchMode === 'baidu' ? '百度搜索' : searchMode === 'searxng' ? 'SearXNG 搜索' : '本地搜索'"
       >
         <span class="material-symbols-outlined text-xl">
@@ -26,12 +26,12 @@
   
       <!-- Search Input -->
       <div class="relative w-full">
-        <span class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500">
+        <span class="material-symbols-outlined pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-stone-400 dark:text-zinc-500">
           search
         </span>
         <input
           v-model="searchQuery"
-          class="glass-input w-full rounded-xl border-slate-200/50 dark:border-slate-700/50 bg-white/60 dark:bg-slate-800/60 pl-11 pr-4 py-2.5 text-slate-900 dark:text-white dark:placeholder-slate-500 focus:ring-2 focus:ring-primary/50 transition-all font-medium"
+          class="bento-input w-full rounded-full pl-11 pr-4 py-2.5 font-medium"
           :placeholder="getSearchPlaceholder()"
           type="search"
           @keyup.enter="handleSearch"
@@ -43,7 +43,7 @@
     <div class="flex items-center gap-2 sm:gap-3 ml-3">
       <!-- Theme Toggle -->
       <button
-        class="flex items-center justify-center w-10 h-10 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 transition-all touch-target backdrop-blur-sm"
+        class="flex items-center justify-center w-10 h-10 rounded-full bg-stone-200/60 dark:bg-zinc-800 text-stone-600 dark:text-zinc-400 hover:bg-stone-200 dark:hover:bg-zinc-700 transition-all touch-target"
         :title="`当前: ${themeStore.themeMode === 'light' ? '浅色' : themeStore.themeMode === 'dark' ? '深色' : '自动'}模式`"
         @click="themeStore.toggleTheme()"
       >
@@ -54,7 +54,7 @@
   
       <!-- Card Display Mode Toggle -->
       <button
-        class="flex items-center justify-center w-10 h-10 rounded-xl bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 transition-all touch-target backdrop-blur-sm"
+        class="flex items-center justify-center w-10 h-10 rounded-full bg-stone-200/60 dark:bg-zinc-800 text-stone-600 dark:text-zinc-400 hover:bg-stone-200 dark:hover:bg-zinc-700 transition-all touch-target"
         :title="getCardModeTitle()"
         @click="toggleCardDisplayMode"
       >
@@ -66,10 +66,10 @@
       <!-- Settings/Edit Mode Toggle -->
       <button
         :class="[
-          'flex items-center justify-center w-10 h-10 rounded-xl transition-all touch-target',
+          'flex items-center justify-center w-10 h-10 rounded-full transition-all touch-target',
           uiStore.isEditMode
-            ? 'bg-primary text-white shadow-lg shadow-primary/30 hover:bg-primary/90'
-            : 'bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 hover:bg-slate-200/80 dark:hover:bg-slate-700/80 backdrop-blur-sm'
+            ? 'brand-mark'
+            : 'bg-stone-200/60 dark:bg-zinc-800 text-stone-600 dark:text-zinc-400 hover:bg-stone-200 dark:hover:bg-zinc-700'
         ]"
         :title="uiStore.isEditMode ? '退出编辑模式' : '进入编辑模式'"
         @click="toggleEditMode"
@@ -82,7 +82,7 @@
       <!-- User Avatar with Menu -->
       <div ref="userMenuRef" class="relative">
         <button
-          class="size-10 rounded-xl bg-cover bg-center hover:ring-2 hover:ring-primary/50 transition-all focus:ring-2 focus:ring-primary/50 border-2 border-white/20 dark:border-slate-700/50 shadow-lg"
+          class="size-10 rounded-full bg-cover bg-center hover:ring-2 hover:ring-primary/50 transition-all focus:ring-2 focus:ring-primary/50 border-2 border-white dark:border-zinc-700 shadow-md"
           :style="{ backgroundImage: `url(${userAvatar})` }"
           @click="toggleUserMenu"
         >
@@ -100,36 +100,36 @@
         >
           <div
             v-if="showUserMenu"
-            class="absolute right-0 mt-3 w-56 rounded-xl glass-card py-2 shadow-2xl z-50 border-slate-200/50 dark:border-slate-700/50"
+            class="absolute right-0 mt-3 w-56 rounded-2xl bento-card py-2 z-50 overflow-hidden"
           >
             <!-- User Info -->
-            <div class="px-4 py-3 border-b border-slate-200/50 dark:border-slate-700/50">
-              <p class="text-sm font-semibold text-slate-900 dark:text-white">
+            <div class="px-4 py-3 border-b border-stone-200/70 dark:border-zinc-800">
+              <p class="text-sm font-semibold text-stone-900 dark:text-zinc-50">
                 {{ authStore.user?.name || 'User' }}
               </p>
-              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              <p class="text-xs text-stone-500 dark:text-zinc-400 mt-0.5">
                 {{ authStore.user?.email || '' }}
               </p>
             </div>
-  
+
             <!-- Menu Items -->
             <div class="py-2">
               <button
-                class="w-full px-4 py-2.5 text-left text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors flex items-center gap-3 font-medium"
+                class="w-full px-4 py-2.5 text-left text-sm text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors flex items-center gap-3 font-medium"
                 @click="handleExport"
               >
                 <span class="material-symbols-outlined text-lg">download</span>
                 <span>导出收藏</span>
               </button>
               <button
-                class="w-full px-4 py-2.5 text-left text-sm text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-slate-800/80 transition-colors flex items-center gap-3 font-medium"
+                class="w-full px-4 py-2.5 text-left text-sm text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800 transition-colors flex items-center gap-3 font-medium"
                 @click="triggerFileInput"
               >
                 <span class="material-symbols-outlined text-lg">upload</span>
                 <span>导入收藏</span>
               </button>
               <button
-                class="w-full px-4 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50/80 dark:hover:bg-red-900/20 transition-colors flex items-center gap-3 font-medium"
+                class="w-full px-4 py-2.5 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors flex items-center gap-3 font-medium"
                 @click="handleLogout"
               >
                 <span class="material-symbols-outlined text-lg">logout</span>

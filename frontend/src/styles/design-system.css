@@ -1,226 +1,300 @@
 /* ============================================
-   MyZone Design System - Glassmorphism Style
+   MyZone Design System — 麦粽便当盒 · Bento
+   --------------------------------------------
+   概念：便当盒的分格 = 网站的分类收纳。
+   每个分类拥有一种柔和的「格子色」，页面是餐盘，
+   卡片是饭团，安静、圆润、一目了然。
    ============================================ */
 
-/* CSS Custom Properties - Design Tokens */
+/* ---------- Design Tokens ---------- */
 :root {
-  /* Primary Colors - Indigo Violet */
-  --primary-50: #eef2ff;
-  --primary-100: #e0e7ff;
-  --primary-200: #c7d2fe;
-  --primary-300: #a5b4fc;
-  --primary-400: #818cf8;
-  --primary-500: #6366f1;
-  --primary-600: #4f46e5;
-  --primary-700: #4338ca;
-  --primary-800: #3730a3;
-  --primary-900: #312e81;
+  /* Brand — 粽叶绿 */
+  --primary-50: #f0f9f1;
+  --primary-100: #dcf1de;
+  --primary-200: #bbe3c1;
+  --primary-300: #8fcf9a;
+  --primary-400: #63b774;
+  --primary-500: #429b58;
+  --primary-600: #338047;
+  --primary-700: #286639;
+  --primary-800: #1f522e;
+  --primary-900: #173f24;
 
-  /* Secondary Colors - Pink Rose */
-  --secondary-50: #fdf2f8;
-  --secondary-100: #fce7f3;
-  --secondary-200: #fbcfe8;
-  --secondary-300: #f9a8d4;
-  --secondary-400: #f472b6;
-  --secondary-500: #ec4899;
-  --secondary-600: #db2777;
-  --secondary-700: #be185d;
-  --secondary-800: #9d174d;
-  --secondary-900: #831843;
+  /* Accent — 麦金 */
+  --wheat-300: #f3de9c;
+  --wheat-400: #e8b84b;
+  --wheat-500: #d9a233;
 
-  /* Neutral Colors */
-  --neutral-50: #fafafa;
-  --neutral-100: #f5f5f5;
-  --neutral-200: #e5e5e5;
-  --neutral-300: #d4d4d4;
-  --neutral-400: #a3a3a3;
-  --neutral-500: #737373;
-  --neutral-600: #525252;
-  --neutral-700: #404040;
-  --neutral-800: #262626;
-  --neutral-900: #171717;
+  /* Surfaces (Light) */
+  --page-bg: #f4f5f2;
+  --surface: #ffffff;
+  --surface-hover: #fafbf8;
+  --surface-sunken: #eef0eb;
+  --border: #e5e7e2;
+  --border-strong: #d3d7cf;
 
-  /* Glass Effect Variables - Light Mode */
-  --glass-bg-light: rgba(255, 255, 255, 0.7);
-  --glass-bg-hover-light: rgba(255, 255, 255, 0.85);
-  --glass-border-light: rgba(255, 255, 255, 0.3);
-  --glass-shadow-light: 0 8px 32px rgba(0, 0, 0, 0.08);
-  --glass-blur: blur(20px);
+  /* Text (Light) */
+  --text-strong: #1c211d;
+  --text: #3a423c;
+  --text-muted: #6f776f;
 
-  /* Glass Effect Variables - Dark Mode */
-  --glass-bg-dark: rgba(17, 17, 17, 0.7);
-  --glass-bg-hover-dark: rgba(17, 17, 17, 0.85);
-  --glass-border-dark: rgba(255, 255, 255, 0.1);
-  --glass-shadow-dark: 0 8px 32px rgba(0, 0, 0, 0.3);
+  /* Radius */
+  --radius-chip: 9999px;
+  --radius-inner: 14px;
+  --radius-tile: 20px;
 
-  /* Spacing Scale */
-  --spacing-xs: 0.25rem;    /* 4px */
-  --spacing-sm: 0.5rem;     /* 8px */
-  --spacing-md: 1rem;       /* 16px */
-  --spacing-lg: 1.5rem;     /* 24px */
-  --spacing-xl: 2rem;       /* 32px */
-  --spacing-2xl: 3rem;      /* 48px */
+  /* Elevation — 极轻的多层阴影 */
+  --shadow-sm: 0 1px 2px rgba(23, 32, 26, 0.04);
+  --shadow-md: 0 1px 2px rgba(23, 32, 26, 0.04), 0 4px 14px rgba(23, 32, 26, 0.05);
+  --shadow-lg: 0 2px 6px rgba(23, 32, 26, 0.06), 0 12px 28px rgba(23, 32, 26, 0.09);
 
-  /* Border Radius */
-  --radius-sm: 0.5rem;      /* 8px */
-  --radius-md: 0.75rem;     /* 12px */
-  --radius-lg: 1rem;        /* 16px */
-  --radius-xl: 1.5rem;      /* 24px */
-  --radius-full: 9999px;
+  /* Focus */
+  --focus-ring: 0 0 0 3px rgba(66, 155, 88, 0.25);
 
-  /* Typography */
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-
-  /* Transitions */
-  --transition-fast: 150ms ease;
-  --transition-base: 200ms ease;
-  --transition-slow: 300ms ease;
-
-  /* Z-Index Scale */
-  --z-dropdown: 1000;
-  --z-sticky: 1020;
-  --z-fixed: 1030;
-  --z-modal-backdrop: 1040;
-  --z-modal: 1050;
-  --z-popover: 1060;
-  --z-tooltip: 1070;
+  /* 分类色默认值（由 .cat-accent-N 覆盖） */
+  --cat-color: #429b58;
 }
 
-/* Dark Mode Overrides */
 .dark {
-  --glass-bg: var(--glass-bg-dark);
-  --glass-bg-hover: var(--glass-bg-hover-dark);
-  --glass-border: var(--glass-border-dark);
-  --glass-shadow: var(--glass-shadow-dark);
+  --page-bg: #111312;
+  --surface: #1a1d1b;
+  --surface-hover: #212522;
+  --surface-sunken: #161917;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+
+  --text-strong: #edf1ec;
+  --text: #c4ccc5;
+  --text-muted: #8b948c;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.35), 0 14px 32px rgba(0, 0, 0, 0.4);
+
+  --focus-ring: 0 0 0 3px rgba(99, 183, 116, 0.35);
 }
 
 /* ============================================
-   Glassmorphism Utilities
+   分类格子色 —— 便当盒的八种配菜
+   .cat-accent-1..8 设定 --cat-color，
+   由 .bento-tray / .cat-chip / .cat-dot 消费
    ============================================ */
+.cat-accent-1 { --cat-color: #429b58; } /* 粽叶绿 */
+.cat-accent-2 { --cat-color: #d98e2b; } /* 麦金 */
+.cat-accent-3 { --cat-color: #d9605b; } /* 红豆 */
+.cat-accent-4 { --cat-color: #3e8fb0; } /* 青瓷 */
+.cat-accent-5 { --cat-color: #8a7be0; } /* 芋紫 */
+.cat-accent-6 { --cat-color: #c75ca6; } /* 虾粉 */
+.cat-accent-7 { --cat-color: #3fa8a0; } /* 海苔青 */
+.cat-accent-8 { --cat-color: #8a94a6; } /* 荞麦灰 */
 
+/* ============================================
+   Surfaces — 便当卡片
+   ============================================ */
+.bento-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tile);
+  box-shadow: var(--shadow-md);
+  transition: transform 200ms ease, box-shadow 200ms ease,
+    background-color 200ms ease, border-color 200ms ease;
+}
+
+.bento-card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-lg);
+}
+
+.bento-card-hover:active {
+  transform: translateY(0);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 旧类名兼容：毛玻璃 → 便当卡片 */
 .glass-card {
-  background: var(--glass-bg-light);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-light);
-  box-shadow: var(--glass-shadow-light);
-  border-radius: var(--radius-lg);
-  transition: all var(--transition-base);
-}
-
-.dark .glass-card {
-  background: var(--glass-bg-dark);
-  border-color: var(--glass-border-dark);
-  box-shadow: var(--glass-shadow-dark);
-}
-
-.glass-card-hover {
-  transition: all var(--transition-base);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-tile);
+  box-shadow: var(--shadow-md);
 }
 
 .glass-card-hover:hover {
-  background: var(--glass-bg-hover-light);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.12);
   transform: translateY(-2px);
-}
-
-.dark .glass-card-hover:hover {
-  background: var(--glass-bg-hover-dark);
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
-}
-
-/* Glass Input */
-.glass-input {
-  background: rgba(255, 255, 255, 0.5);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid var(--glass-border-light);
-  transition: all var(--transition-base);
-}
-
-.dark .glass-input {
-  background: rgba(17, 17, 17, 0.5);
-  border-color: var(--glass-border-dark);
-}
-
-.glass-input:focus {
-  background: rgba(255, 255, 255, 0.8);
-  border-color: var(--primary-400);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.1);
-  outline: none;
-}
-
-.dark .glass-input:focus {
-  background: rgba(17, 17, 17, 0.8);
-  border-color: var(--primary-500);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.2);
-}
-
-/* Glass Button */
-.glass-btn-primary {
-  background: linear-gradient(135deg, var(--primary-500), var(--primary-600));
-  color: white;
-  border: none;
-  box-shadow: 0 4px 14px rgba(99, 102, 241, 0.3);
-  transition: all var(--transition-base);
-}
-
-.glass-btn-primary:hover {
-  background: linear-gradient(135deg, var(--primary-600), var(--primary-700));
-  box-shadow: 0 6px 20px rgba(99, 102, 241, 0.4);
-  transform: translateY(-1px);
-}
-
-.glass-btn-secondary {
-  background: var(--glass-bg-light);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--glass-border-light);
-  color: var(--neutral-700);
-  transition: all var(--transition-base);
-}
-
-.dark .glass-btn-secondary {
-  background: var(--glass-bg-dark);
-  border-color: var(--glass-border-dark);
-  color: var(--neutral-300);
-}
-
-.glass-btn-secondary:hover {
-  background: var(--glass-bg-hover-light);
-  border-color: var(--primary-300);
-}
-
-.dark .glass-btn-secondary:hover {
-  background: var(--glass-bg-hover-dark);
-  border-color: var(--primary-600);
+  box-shadow: var(--shadow-lg);
 }
 
 /* ============================================
-   Gradient Backgrounds
+   便当分格 Tray —— 分类的容器
    ============================================ */
-
-.gradient-bg-primary {
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+.bento-tray {
+  background: color-mix(in srgb, var(--cat-color) 7%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--cat-color) 20%, var(--border));
+  border-radius: var(--radius-tile);
+  transition: background-color 250ms ease, border-color 250ms ease;
 }
 
-.gradient-bg-secondary {
-  background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+.dark .bento-tray {
+  background: color-mix(in srgb, var(--cat-color) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--cat-color) 24%, var(--border));
 }
 
-.gradient-bg-hero {
-  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 50%, #ec4899 100%);
+/* ============================================
+   分类小徽章 Chip 与色点
+   ============================================ */
+.cat-chip {
+  background: color-mix(in srgb, var(--cat-color) 18%, transparent);
+  color: color-mix(in srgb, var(--cat-color) 82%, #1c211d);
+  border-radius: var(--radius-chip);
+}
+
+.dark .cat-chip {
+  background: color-mix(in srgb, var(--cat-color) 26%, transparent);
+  color: color-mix(in srgb, var(--cat-color) 60%, #ffffff);
+}
+
+.cat-dot {
+  background: var(--cat-color);
+}
+
+/* ============================================
+   Buttons
+   ============================================ */
+.btn-primary {
+  background: var(--primary-600);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 2px 8px rgba(51, 128, 71, 0.22);
+  transition: background-color 180ms ease, transform 120ms ease, box-shadow 180ms ease;
+}
+
+.btn-primary:hover {
+  background: var(--primary-700);
+  box-shadow: 0 4px 12px rgba(51, 128, 71, 0.28);
+}
+
+.btn-primary:active {
+  background: var(--primary-700);
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+
+.btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  transition: background-color 180ms ease, border-color 180ms ease, transform 120ms ease;
+}
+
+.btn-secondary:hover {
+  background: var(--surface-hover);
+  border-color: var(--cat-color, var(--primary-400));
+}
+
+.btn-secondary:active {
+  transform: translateY(1px);
+}
+
+/* 旧类名兼容 */
+.glass-btn-primary { 
+  background: var(--primary-600);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 2px 8px rgba(51, 128, 71, 0.22);
+  transition: background-color 180ms ease, transform 120ms ease, box-shadow 180ms ease;
+}
+
+.glass-btn-primary:hover {
+  background: var(--primary-700);
+  box-shadow: 0 4px 12px rgba(51, 128, 71, 0.28);
+}
+
+.glass-btn-secondary {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  transition: background-color 180ms ease, border-color 180ms ease;
+}
+
+.glass-btn-secondary:hover {
+  background: var(--surface-hover);
+  border-color: var(--primary-400);
+}
+
+/* ============================================
+   Inputs
+   ============================================ */
+.bento-input {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  color: var(--text-strong);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.bento-input::placeholder {
+  color: var(--text-muted);
+}
+
+.bento-input:focus {
+  outline: none;
+  border-color: var(--primary-500);
+  box-shadow: var(--focus-ring);
+}
+
+/* 旧类名兼容 */
+.glass-input {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-inner);
+  color: var(--text-strong);
+  transition: border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.glass-input:focus {
+  outline: none;
+  background: var(--surface);
+  border-color: var(--primary-500);
+  box-shadow: var(--focus-ring);
+}
+
+/* ============================================
+   品牌标记 —— 粽叶绿圆角小方块
+   ============================================ */
+.brand-mark {
+  background: linear-gradient(135deg, var(--primary-500), var(--primary-600));
+  color: #ffffff;
+  border-radius: var(--radius-inner);
+  box-shadow: 0 2px 8px rgba(51, 128, 71, 0.3);
+}
+
+/* ============================================
+   Focus 可见性（键盘可达）
+   ============================================ */
+:focus-visible {
+  outline: 2px solid var(--primary-500);
+  outline-offset: 2px;
 }
 
 /* ============================================
    Animation Utilities
    ============================================ */
-
 .animate-fade-in {
-  animation: fadeIn 0.3s ease-out;
+  animation: fadeIn 0.25s ease-out;
 }
 
 .animate-slide-up {
-  animation: slideUp 0.4s ease-out;
+  animation: slideUp 0.35s ease-out;
 }
 
 .animate-scale-in {
@@ -228,18 +302,14 @@
 }
 
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes slideUp {
   from {
     opacity: 0;
-    transform: translateY(20px);
+    transform: translateY(16px);
   }
   to {
     opacity: 1;
@@ -250,7 +320,7 @@
 @keyframes scaleIn {
   from {
     opacity: 0;
-    transform: scale(0.95);
+    transform: scale(0.96);
   }
   to {
     opacity: 1;
@@ -258,44 +328,41 @@
   }
 }
 
-/* ============================================
-   Responsive Utilities
-   ============================================ */
+@media (prefers-reduced-motion: reduce) {
+  .bento-card,
+  .bento-card-hover,
+  .bento-card-hover:hover,
+  .bento-tray,
+  .btn-primary,
+  .btn-secondary {
+    transition: none;
+    transform: none;
+    animation: none;
+  }
 
-/* Mobile-first approach */
-.container-responsive {
-  width: 100%;
-  padding-left: var(--spacing-md);
-  padding-right: var(--spacing-md);
+  .animate-fade-in,
+  .animate-slide-up,
+  .animate-scale-in {
+    animation: none;
+  }
 }
 
-@media (min-width: 640px) {
-  .container-responsive {
-    max-width: 640px;
-  }
+/* ============================================
+   响应式容器（保留）
+   ============================================ */
+.container-responsive {
+  width: 100%;
+  padding-left: 1rem;
+  padding-right: 1rem;
 }
 
 @media (min-width: 768px) {
   .container-responsive {
-    max-width: 768px;
-    padding-left: var(--spacing-lg);
-    padding-right: var(--spacing-lg);
+    padding-left: 1.5rem;
+    padding-right: 1.5rem;
   }
 }
 
-@media (min-width: 1024px) {
-  .container-responsive {
-    max-width: 1024px;
-  }
-}
-
-@media (min-width: 1280px) {
-  .container-responsive {
-    max-width: 1280px;
-  }
-}
-
-/* Touch-friendly sizes */
 .touch-target {
   min-width: 44px;
   min-height: 44px;
@@ -304,16 +371,19 @@
 /* ============================================
    Print Styles
    ============================================ */
-
 @media print {
+  .bento-card,
   .glass-card {
     background: white;
     box-shadow: none;
     border: 1px solid #ccc;
   }
 
+  .btn-primary,
   .glass-btn-primary,
+  .btn-secondary,
   .glass-btn-secondary {
     border: 1px solid #000;
+    box-shadow: none;
   }
 }

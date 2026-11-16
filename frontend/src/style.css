@@ -7,7 +7,7 @@
 /* Material Symbols - 使用本地 npm 包替代 Google Fonts */
 @import 'material-symbols/outlined.css';
 
-/* Design System - Glassmorphism Style */
+/* Design System - 麦粽便当盒 Bento */
 @import './styles/design-system.css';
 
 @tailwind base;
@@ -38,11 +38,11 @@
   }
 
   ::-webkit-scrollbar-thumb {
-    @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+    @apply bg-stone-300 dark:bg-zinc-700 rounded-full;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    @apply bg-slate-400 dark:bg-slate-600;
+    @apply bg-stone-400 dark:bg-zinc-600;
   }
 }
 
