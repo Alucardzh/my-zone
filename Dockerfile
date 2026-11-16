@@ -14,7 +14,10 @@ ARG PYPI=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple
 RUN apt update && apt install curl procps nginx dos2unix -y && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY .env /root/.env
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
+# uv 版本与本地生成 uv.lock 的版本保持一致（本地 uv 0.9.11）。
+# 若升级本地 uv，需同步改此版本号并重新生成 backend/uv.lock，否则 --locked 校验会失败。
+ARG UV_VERSION=0.9.11
+RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION=$UV_VERSION sh && \
     export PATH="/root/.local/bin:$PATH" && \
     uv venv /root/.venv
 ENV PATH="/root/.local/bin:$PATH"
@@ -23,14 +26,17 @@ ENV PATH="/root/.local/bin:$PATH"
 WORKDIR /app
 
 # uv安装依赖,若注释了$PYPI设置，RUN最后的$PYPI也需要注释掉
-COPY backend/pyproject.toml /app/pyproject.toml
+# 必须连同 uv.lock 一起拷贝并使用 --locked 安装：
+# 之前的 `uv lock`（无锁文件全新解析）会在新版本发布后拉到不兼容的依赖
+# （例：tortoise-orm 1.x 移除了默认全局状态，运行时报 No TortoiseContext is currently active）
+COPY backend/pyproject.toml backend/uv.lock /app/
 RUN uv venv --clear /root/.venv && \
     export UV_INDEX_URL=$PYPI && \
     export UV_PROJECT_ENVIRONMENT=/root/.venv && \
     export PATH="/root/.venv/bin:$PATH" && \
     . /root/.venv/bin/activate && \
-    cd /app && uv lock && \
-    uv sync --active
+    cd /app && \
+    uv sync --locked --active
 
 # 设置环境变量
 ENV PYTHONPATH=/root/.venv/bin

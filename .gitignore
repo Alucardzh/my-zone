@@ -318,7 +318,11 @@ uploads/
 ollama/
 depends/pgdata/
 backend/icons/*.ico
-backend/uv.lock
+# uv.lock 必须入库：Docker 构建依赖它锁定依赖版本（否则会重新解析拉到不兼容的新版本）
 db_data/
 *.db3
 *.sqlite3
+
+# 本地调试产物（UI 截图 / Playwright 输出）
+.claude/ui-shots/
+.playwright-mcp/

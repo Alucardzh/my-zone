@@ -18,8 +18,15 @@ dependencies = [
     "python-dotenv>=1.1.1",
     "python-jose[cryptography]>=3.5.0",
     "python-multipart>=0.0.20",
-    "tortoise-orm[asyncpg]>=0.25.1",
+    # 1.0 移除了默认全局状态（TortoiseContext 化），现有代码用的经典 API，先锁在 0.x
+    "tortoise-orm[asyncpg]>=0.25.1,<1.0",
     "uvicorn[standard]>=0.37.0",
     "uvloop>=0.21.0 ; sys_platform != 'win32'",
 ]
+
+# 统一依赖源：本地与 Docker 构建一致，uv.lock 记录的 registry 才能在两边通过 --locked 校验
+# （若只在构建时用 UV_INDEX_URL 覆盖，锁内记录的 pypi.org 源会与之冲突，报 lockfile needs update）
+[[tool.uv.index]]
+url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple"
+default = true
 
