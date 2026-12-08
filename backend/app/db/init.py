@@ -6,15 +6,44 @@
 # @ Description:
 """
 
-__all__ = ["init_db", "close_db"]
+__all__ = ["init_db", "close_db", "ensure_website_heat_columns"]
 
 from typing import Dict
 from tortoise import Tortoise
 from tortoise.transactions import in_transaction
 from tortoise.exceptions import IntegrityError
 from app.config import admin_config as admin
+from app.logging import setup_logging, INFO
 from app.security import get_password_hash
 from .models import User
+
+
+logger = setup_logging(logger_name=__name__, level=INFO, backup_count=1)
+
+
+async def ensure_website_heat_columns() -> None:
+    """给已有的 websites 表补 heat / heat_at 列（仅 SQLite）
+
+    generate_schemas 只在建表时写入列，对旧库没有影响，
+    因此这里按 PRAGMA 查出已有列名，缺哪列补哪列。
+    失败只记警告日志，不抛出：补列失败不应阻断服务启动。
+    """
+    try:
+        conn = Tortoise.get_connection("default")
+        rows = await conn.execute_query_dict('PRAGMA table_info("websites")')
+        columns = {row["name"] for row in rows}
+        if "heat" not in columns:
+            await conn.execute_script(
+                'ALTER TABLE "websites" ADD COLUMN "heat" REAL NOT NULL DEFAULT 0'
+            )
+            logger.info("已为 websites 表补列 heat")
+        if "heat_at" not in columns:
+            await conn.execute_script(
+                'ALTER TABLE "websites" ADD COLUMN "heat_at" TIMESTAMP'
+            )
+            logger.info("已为 websites 表补列 heat_at")
+    except Exception as e:  # noqa: BLE001 补列失败不阻断启动
+        logger.warning("websites 表热度列补列失败: %s", e)
 
 
 async def init_db(config: Dict) -> None:
@@ -23,6 +52,8 @@ async def init_db(config: Dict) -> None:
     # 不生成模式，避免约束冲突
     try:
         await Tortoise.generate_schemas(safe=True)
+        # 旧库补热度列（新库由 generate_schemas 直接建出，补列是幂等跳过）
+        await ensure_website_heat_columns()
         superadmin = await User.get_or_none(username=admin.name)
         if not superadmin:
             try:

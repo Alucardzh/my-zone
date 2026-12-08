@@ -17,9 +17,11 @@ __all__ = [
     "WebsiteCreate",
     "WebsiteUpdate",
     "WebsiteOut",
+    "WebsiteVisitOut",
 ]
 
 from typing import Optional
+from datetime import datetime
 from pydantic import BaseModel, AnyUrl, Field, field_validator
 
 
@@ -135,6 +137,8 @@ class WebsiteOut(BaseModel):
     sort_order: int
     category_id: Optional[int] = None
     icon: Optional[str] = None
+    heat: float = 0
+    heat_at: Optional[datetime] = None
 
     @field_validator("back_url", mode="before")
     @classmethod
@@ -148,3 +152,10 @@ class WebsiteOut(BaseModel):
         """WebsiteOut 配置"""
 
         from_attributes = True
+
+
+class WebsiteVisitOut(BaseModel):
+    """网站访问上报输出模型"""
+
+    id: int
+    heat: float

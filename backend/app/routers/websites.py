@@ -7,10 +7,12 @@
 """
 
 from typing import List, Optional
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.responses import JSONResponse
 from app.db.models import Website, Category, User
-from app.schemas import WebsiteCreate, WebsiteUpdate, WebsiteOut
+from app.heat import apply_heat_decay
+from app.schemas import WebsiteCreate, WebsiteUpdate, WebsiteOut, WebsiteVisitOut
 from app.security import get_current_user
 from app.tasks.websites import download_favicon
 
@@ -98,3 +100,19 @@ async def delete_website(
         raise HTTPException(status_code=404, detail="Website not found")
     await record.delete()
     return JSONResponse(content={"status": "deleted"}, status_code=200)
+
+
+@router.post("/{website_id}/visit", response_model=WebsiteVisitOut)
+async def visit_website(
+    website_id: int, user: User = Depends(get_current_user)
+) -> WebsiteVisitOut:
+    """上报一次访问：旧热度折算到当前后累加 1 分，并记录本次点击时间"""
+    record = await Website.get_or_none(id=website_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+    # 时间统一用不带时区的 UTC
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    record.heat = apply_heat_decay(record.heat, record.heat_at, now) + 1
+    record.heat_at = now
+    await record.save()
+    return WebsiteVisitOut(id=record.id, heat=record.heat)
