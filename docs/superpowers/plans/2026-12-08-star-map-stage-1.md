@@ -141,8 +141,8 @@ git commit -m "星图阶段1：加入 vitest 与热度折算纯函数"
 - Modify: `backend/app/db/models.py`（`Website`）、`backend/app/db/init.py`、`backend/app/schemas.py`、`backend/app/routers/websites.py`
 
 **Interfaces:**
-- Produces: `POST /api/websites/{id}/visit` → `{"id": int, "heat": float}`，需要登录，网站不存在返回 404；`GET /api/websites` 每项多出 `heat: float`、`heat_at: str | null`；Python 端 `apply_heat_decay(heat: float, heat_at: datetime | None, now: datetime) -> float`。
-- 时间统一用「不带时区的 UTC」：接口里 `now = datetime.now(timezone.utc).replace(tzinfo=None)`；`apply_heat_decay` 遇到带时区的 `heat_at` 先转成不带时区的 UTC 再算。
+- Produces: `POST /api/websites/{id}/visit` → `{"id": int, "heat": float}`，需要登录，网站不存在返回 404；`GET /api/websites` 每项多出 `heat: float`、`heat_at: str | null`；Python 端 `apply_heat_decay(heat: float, heat_at: datetime | None, now: datetime) -> float` 和 `local_now() -> datetime`。
+- 时间统一用「不带时区的、项目配置时区（`Asia/Shanghai`，取自 `db_settings.db_config["timezone"]`）的时间」：接口里 `now = local_now()`；`apply_heat_decay` 遇到带时区的值先换成项目时区再去掉时区。原因是 Tortoise 在 `use_tz=False` 时会把库里读回的不带时区的值标注为配置时区——按「不带时区的 UTC」存会让所有热度多衰减 8 小时、接口返回的 `heat_at` 偏早 8 小时（实现时发现，已更正）。因此列表接口里的 `heat_at` 是带 `+08:00` 的 ISO 字符串。
 
 - [ ] **Step 1: 实现**
   - `Website` 加 `heat = fields.FloatField(default=0)`、`heat_at = fields.DatetimeField(null=True)`。
@@ -210,14 +210,15 @@ git commit -m "星图阶段1：网站热度字段、上报接口与旧库补列"
 - Modify: `frontend/src/api/websites.ts`、`frontend/src/stores/websites.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`core/heat.ts`、`core/__tests__/heat.test.ts`
 
 **Interfaces:**
-- Consumes: Task 1 的 `heatAfterClick`；Task 2 的接口。
+- Consumes: Task 1 的 `heatAfterClick`；Task 2 的接口（`heat_at` 是带 `+08:00` 的 ISO 字符串）。
 - Produces: `parseHeatAt(value: string | null | undefined): number | null`；`visitWebsiteApi(websiteId: number): Promise<{ id: number; heat: number }>`（`POST /api/websites/${id}/visit`，带 `getAuthHeaders()`，非 2xx 抛错）；store 动作 `recordVisit(websiteId: number): Promise<void>`，并加入 store 的返回对象；`WebsiteResponse` 加 `heat?: number`、`heat_at?: string | null`。
 
 - [ ] **Step 1: 写失败的测试**（追加到 `heat.test.ts`）
 
 ```ts
 it('带时区的时间戳按原样解析', () => expect(parseHeatAt('2026-12-08T00:00:00Z')).toBe(Date.UTC(2026, 11, 8)))
-it('不带时区的时间戳按 UTC 解析（后端存的是不带时区的 UTC）', () => expect(parseHeatAt('2026-12-08T00:00:00')).toBe(Date.UTC(2026, 11, 8)))
+it('不带时区的时间戳按 UTC 解析（兜底行为；后端正常返回的是带 +08:00 的时间戳）', () => expect(parseHeatAt('2026-12-08T00:00:00')).toBe(Date.UTC(2026, 11, 8)))
+it('解析不出来的字符串返回 null，不让 NaN 流进热度折算', () => expect(parseHeatAt('not-a-date')).toBeNull())
 it('空值返回 null', () => {
   expect(parseHeatAt(null)).toBeNull()
   expect(parseHeatAt(undefined)).toBeNull()
@@ -226,7 +227,7 @@ it('空值返回 null', () => {
 
 - [ ] **Step 2: 确认失败** — `npm test`。
 - [ ] **Step 3: 实现**
-  - `parseHeatAt`：字符串里没有 `Z`、`+`、`−` 时区后缀就在末尾补 `Z` 再 `Date.parse`。
+  - `parseHeatAt`：字符串里没有 `Z`、`+`、`−` 时区后缀就在末尾补 `Z` 再 `Date.parse`；解析出来是 `NaN` 时返回 `null`（不让 `NaN` 流进热度折算）。
   - `visitWebsiteApi`。
   - `recordVisit`：① 找不到该网站直接返回；② 本地立即生效——`heatAt = Date.now()`，`heat = heatAfterClick(旧 heat ?? 0, parseHeatAt(旧 heat_at), heatAt)`，写回 `heat` 并把 `heat_at` 设为 `new Date(heatAt).toISOString()`；③ `visitWebsiteApi(id)` 成功后**重新按 id 定位**（期间可能被刷新或删除）并把 `heat` 设为返回值；④ 任何失败都吞掉：不回滚、不提示、不抛出。
   - `GalaxyView.vue` 三处打开网站的地方先调用 `void websitesStore.recordVisit(id)` 再 `window.open`：星球单击、右键菜单「打开网站」、「打开备用链接」。

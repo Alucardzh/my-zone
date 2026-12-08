@@ -244,7 +244,7 @@ B 的两个短板各自有对应的解法，这是选它成立的前提：
 
 - `websites` 表加两列：`heat`（浮点，默认 0）、`heat_at`（上次更新热度的时间，可空）。
 - 新接口 `POST /api/websites/{id}/visit`，需要登录，返回 `{"id": 12, "heat": 7.42}`；网站不存在返回 404。
-- `GET /api/websites` 的每一项多出 `heat` 和 `heat_at`。
+- `GET /api/websites` 的每一项多出 `heat` 和 `heat_at`（`heat_at` 是带 `+08:00` 的 ISO 时间：后端存的是项目配置时区的不带时区的时间，与 Tortoise 在 `use_tz=False` 下的回读行为一致）。
 - **补列方式**：项目实际靠启动时生成表结构，已有数据库不会自动加列，所以要在 `init_db` 里加一步幂等的补列——用 `PRAGMA table_info` 查已有的列，缺列就执行 `ALTER TABLE websites ADD COLUMN ...`，已有则跳过。
 
 **前端记录时机**：单击星球、右键菜单里的「打开网站」「打开备用链接」、快速定位后再按回车打开。编辑操作不记。做法是先把本地热度加 1 立即生效，再异步上报，用返回值校正。
