@@ -29,6 +29,8 @@ export interface Website {
   category_id?: number
   description?: string
   sort_order?: number
+  heat?: number  // 热度：点击次数的累积，折算方式见 galaxy/core/heat.ts
+  heat_at?: string | null  // 上次点击时间（ISO 字符串）；null / 缺省表示从未点击
   connectionStatus?: WebsiteConnectionStatus  // 连接状态
 }
 
