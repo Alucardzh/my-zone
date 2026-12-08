@@ -25,10 +25,10 @@ executor = ThreadPoolExecutor(max_workers=2)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """生命周期"""
-    # 初始化数据库连接（根据配置自动选择 PostgreSQL 或 SQLite）
-    if db_settings.db_type == "sqlite":
-        loop = asyncio.get_event_loop()
-        loop.run_in_executor(executor, safe_backup)
+    # 启动时先做一次 SQLite 热备份
+    loop = asyncio.get_event_loop()
+    loop.run_in_executor(executor, safe_backup)
+    # 初始化数据库连接
     await init_db(config=db_settings.db_config)
     yield
     # 关闭数据库连接
@@ -77,4 +77,4 @@ async def health_check() -> Dict:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)

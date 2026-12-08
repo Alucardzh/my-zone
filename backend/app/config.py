@@ -80,48 +80,12 @@ class JwtConfig(BaseSettings):
 class DatabaseSettings(BaseSettings):
     """应用配置类"""
 
-    # 数据库类型选择: "postgres" 或 "sqlite"
-    db_type: str = "postgres"
-    external: bool = False
-    # PostgreSQL 数据库配置
-    host: str = "db"
-    port: int = 5432
-    user: str = "its_me"
-    password: SecretStr = SecretStr("itsmynavidb")
-    database: str = "my_navi"
-
     # SQLite 数据库配置
     sqlite_db_path: str = "./db_data/my_navi.sqlite3"
 
     @property
-    def config(self) -> Dict:
-        """获取 PostgreSQL 配置"""
-        return {
-            "connections": {
-                "default": {
-                    "engine": "tortoise.backends.asyncpg",
-                    "credentials": {
-                        "host": self.host,
-                        "port": self.port,
-                        "user": self.user,
-                        "password": str(self.password.get_secret_value()),
-                        "database": self.database,
-                    },
-                }
-            },
-            "apps": {
-                "models": {
-                    "models": ["app.db.models", "aerich.models"],
-                    "default_connection": "default",
-                }
-            },
-            "use_tz": False,
-            "timezone": "Asia/Shanghai",
-        }
-
-    @property
-    def sqlite_config(self) -> Dict:
-        """获取 SQLite 配置"""
+    def db_config(self) -> Dict:
+        """获取 SQLite 数据库配置"""
         return {
             "connections": {
                 "default": {
@@ -139,20 +103,12 @@ class DatabaseSettings(BaseSettings):
             "timezone": "Asia/Shanghai",
         }
 
-    @property
-    def db_config(self) -> Dict:
-        """获取数据库配置"""
-        if self.db_type.lower() == "sqlite":
-            return self.sqlite_config
-        else:
-            return self.config
-
     class Config:
         """数据库配置类"""
 
         env_file = ENV_FILE  # 表示从环境变量中获取
         case_sensitive = False
-        # 环境变量前缀（可选）
+        # 环境变量前缀（可选）：保留 postgres_ 前缀是为了兼容现有 .env 里 POSTGRES_SQLITE_DB_PATH 的变量名
         env_prefix = "postgres_"
         # 允许额外字段
         extra = "ignore"  # 或者使用 "ignore"
