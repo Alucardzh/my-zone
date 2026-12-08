@@ -2,77 +2,73 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 
-export type CardDisplayMode = 'card' | 'mini' | 'aggregate'
-
 export const useUIStore = defineStore('ui', () => {
-  const isSidebarCollapsed = ref(true) // 默认收起
+  // 侧边栏默认完全隐藏，星团获得全屏空间
+  const isSidebarCollapsed = ref(true)
   const isEditMode = ref(false)
-  const cardDisplayMode = ref<CardDisplayMode>('card')
+  // 镜头聚焦的分类（null 表示全景）
+  const focusedCategoryId = ref<number | null>(null)
+  // 侧边栏触发「添加分类」对话框的请求计数
+  const addCategoryRequest = ref(0)
 
-  // 切换侧边栏状态
   const toggleSidebar = () => {
     isSidebarCollapsed.value = !isSidebarCollapsed.value
-    // 保存到 localStorage
     localStorage.setItem('sidebarCollapsed', String(isSidebarCollapsed.value))
   }
 
-  // 切换编辑模式
+  const showSidebar = () => {
+    isSidebarCollapsed.value = false
+    localStorage.setItem('sidebarCollapsed', 'false')
+  }
+
+  const hideSidebar = () => {
+    isSidebarCollapsed.value = true
+    localStorage.setItem('sidebarCollapsed', 'true')
+  }
+
   const toggleEditMode = () => {
     isEditMode.value = !isEditMode.value
   }
 
-  // 开启编辑模式
   const enterEditMode = () => {
     isEditMode.value = true
   }
 
-  // 退出编辑模式
   const exitEditMode = () => {
     isEditMode.value = false
   }
 
-  // 切换卡片显示模式：card -> mini -> aggregate -> card
-  const toggleCardDisplayMode = () => {
-    if (cardDisplayMode.value === 'card') {
-      cardDisplayMode.value = 'mini'
-    } else if (cardDisplayMode.value === 'mini') {
-      cardDisplayMode.value = 'aggregate'
-    } else {
-      cardDisplayMode.value = 'card'
-    }
-    localStorage.setItem('cardDisplayMode', cardDisplayMode.value)
+  // 聚焦某个星团；传 null 回到全景
+  const focusCategory = (categoryId: number | null) => {
+    focusedCategoryId.value = categoryId
   }
 
-  // 设置卡片显示模式
-  const setCardDisplayMode = (mode: CardDisplayMode) => {
-    cardDisplayMode.value = mode
-    localStorage.setItem('cardDisplayMode', mode)
+  const requestAddCategory = () => {
+    addCategoryRequest.value += 1
   }
 
-  // 初始化 UI 状态
   const initUI = () => {
     const saved = localStorage.getItem('sidebarCollapsed')
     if (saved !== null) {
       isSidebarCollapsed.value = saved === 'true'
-    }
-    
-    const savedCardMode = localStorage.getItem('cardDisplayMode') as CardDisplayMode | null
-    if (savedCardMode && ['card', 'mini', 'aggregate'].includes(savedCardMode)) {
-      cardDisplayMode.value = savedCardMode
+    } else {
+      isSidebarCollapsed.value = true
     }
   }
 
   return {
     isSidebarCollapsed,
     isEditMode,
-    cardDisplayMode,
+    focusedCategoryId,
+    addCategoryRequest,
+    requestAddCategory,
     toggleSidebar,
+    showSidebar,
+    hideSidebar,
     toggleEditMode,
     enterEditMode,
     exitEditMode,
-    toggleCardDisplayMode,
-    setCardDisplayMode,
+    focusCategory,
     initUI
   }
 })
-

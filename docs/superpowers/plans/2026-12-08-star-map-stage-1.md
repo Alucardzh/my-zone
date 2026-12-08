@@ -1,0 +1,971 @@
+# 三维星图 · 阶段 1（场景与镜头）实施计划
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 把首页的星团场景换成可以自由环绕的三维星图（星团按热度分布在球形空间里、航线连到主星），镜头靠近时转速变慢并显示星球名，星球和星团都容易点中；同时打通「热度」的存储和上报。
+
+**Architecture:** 纯逻辑（布局、排名、时间膨胀、拾取、标注避让、镜头状态机）全部放进不依赖 three.js 和 DOM 的 `core/` 模块并用 vitest 测试；three.js 场景拆成 `scene/` 下的 `StarScene`（世界）、`LabelLayer`（DOM 标注），镜头由纯类的 `CameraRig` 驱动；`GalaxyView.vue` 只负责接线、指针事件、菜单和 store。另加一个只在开发环境存在的预览页，用固定模拟数据展示场景，便于不登录、不启后端就能验证。
+
+**Tech Stack:** Vue 3 + Pinia + TypeScript + three.js 0.187（已安装，后期处理在 `three/examples/jsm/postprocessing`）；vitest 3.2.7（唯一新增的开发依赖）；后端 FastAPI + Tortoise ORM，不加依赖。
+
+**Spec:** `docs/superpowers/specs/2026-12-08-star-map-design.md`（本计划只覆盖 §6 的阶段 1；阶段 2–5 的计划等用户试完阶段 1 的手感后再写）
+
+## Global Constraints
+
+- 前端不引入运行时新依赖；开发依赖只加 `vitest@^3.2.7`。本地是 Vite 5.4，vitest 4/5 不兼容。
+- 后端不改 `backend/pyproject.toml` 和 `backend/uv.lock`（Docker 用 `uv sync --locked` 安装，锁文件是旧版 uv 生成的，重新生成会让构建失败）；后端不加 pytest，用真实启动加 curl 验证。
+- `frontend/src/components/galaxy/core/` 下的模块不得 import three.js、Vue，不得访问 DOM。
+- 布局和配色里不出现 `Math.random`，不使用环境相关的字符串哈希。
+- 可调数值一律写在 `frontend/src/components/galaxy/settings.ts`，不写魔数。
+- 星团主色只有一份定义（`accents.ts`），`GalaxyView.vue` 和 `Sidebar.vue` 都从它取。
+- 预览页 `/dev/starmap` 只在 `import.meta.env.DEV` 下注册，模拟数据必须动态 `import()`，不得进入生产包。
+- 代码注释和提交信息用中文，与仓库现状一致；工作分支 `feat/star-map`。
+- 验证命令：`cd frontend && npm test`（全部单测）、`npm run type-check`、`npm run build`。
+- 与设计文档的两处差异（已在文档里更新）：星团理想半径为 `R_min + 14 × √名次`，与分类总数无关；松弛分「带弹簧 120 次 + 只推开 60 次」两段。另外惯性的每秒保留量从 65% 改为 2%——按 65% 算，快速甩一下镜头会多滑 400°。
+- 数据库只有 SQLite（用户 2026-12-09 决定放弃 PostgreSQL）。清理工作由 `docs/superpowers/plans/2026-12-09-sqlite-only.md` 负责，在 Task 0 之后、Task 1 之前执行；本计划不做任何 PostgreSQL 相关的验证或兼容。
+
+## Review Focus
+
+1. 空数据、只有一个分类、只有一颗星球时，布局函数不除以零，画面不崩，能回到全景 —— Task 5、6 的单测，Task 8 的 `?mock=small`、`?mock=empty` 检查。
+2. 指针在画布外松开、触屏被系统打断（`pointercancel`）后，不残留拖动或悬停锁定状态 —— Task 9 的浏览器检查。
+3. 悬停或飞行途中数据变化（增删分类、切换可见性）后，悬停与拖拽状态被清空、镜头意图保留、无异常 —— Task 8 的浏览器检查。
+4. 窗口尺寸变化、浏览器缩放改变像素比后，画布、镜头、标注同步，不拉伸不错位 —— Task 13、14 的浏览器检查。
+5. 很长的星球名和中文名的标注截断成一行省略号，不撑破画面、不压住邻近标注 —— Task 13 的浏览器检查。
+
+## 文件结构
+
+```
+frontend/src/components/galaxy/
+  GalaxyView.vue            接线：生命周期、指针事件、菜单、提示、store；挂 window.__starmap
+  settings.ts               所有可调数值
+  accents.ts                星团主色的唯一定义
+  core/                     纯函数（无 three.js / Vue / DOM）
+    vec.ts hash.ts direction.ts heat.ts
+    clusterOrbits.ts starMapLayout.ts
+    dilation.ts spherical.ts cameraRig.ts
+    picking.ts labelLayout.ts
+    __tests__/*.test.ts
+  scene/
+    StarScene.ts            three.js 世界：布局落地、每帧更新、投影、渲染
+    assets.ts               贴图与几何体工厂
+    background.ts           星空、星云、尘埃
+    effects.ts              后期处理（辉光）
+    cameraAdapter.ts        把 CameraState 写进 THREE 相机
+    LabelLayer.ts           DOM 标注图层
+  dev/mockData.ts           预览页的模拟数据
+frontend/src/components/galaxy -> Sidebar 从 accents.ts 取色
+frontend/src/main.ts, views/Home.vue   预览页路由与模拟数据注入
+backend/app/heat.py, db/models.py, db/init.py, schemas.py, routers/websites.py
+```
+
+---
+
+### Task 0: 基线
+
+`GalaxyView.vue` 现在是未跟踪文件，上一轮重构也都没提交。先在新分支上把现状整体提交一次，留出还原点。
+
+- [ ] **Step 1: 建分支**
+
+```bash
+git switch -c feat/star-map
+```
+
+- [ ] **Step 2: 提交现状（排除工具索引目录 `.codegraph/`）**
+
+```bash
+git add -A -- . ':(exclude).codegraph' && git commit -m "提交上一轮前端重构作为星图改造的基线"
+```
+
+- [ ] **Step 3: 确认**
+
+运行 `git status --short && git log --oneline -2`。预期：只剩 `?? .codegraph/`；最新一条提交在 `854742a` 之上。
+
+---
+
+### Task 1: 测试框架与热度折算
+
+**Files:**
+- Modify: `frontend/package.json`、`frontend/package-lock.json`、`frontend/src/types/index.ts`
+- Create: `frontend/src/components/galaxy/settings.ts`、`frontend/src/components/galaxy/core/heat.ts`、`frontend/src/components/galaxy/core/__tests__/heat.test.ts`
+
+**Interfaces:**
+- Produces: `decayHeat(heat: number, heatAt: number | null | undefined, now: number): number`、`heatAfterClick(同上): number`（时间戳都是毫秒）；`settings.ts` 的 `HEAT_HALF_LIFE_DAYS = 30`；`Website` 增加 `heat?: number`、`heat_at?: string | null`；npm 脚本 `test`、`test:watch`。
+
+- [ ] **Step 1: 安装并加脚本**
+
+`cd frontend && npm install -D vitest@^3.2.7`，在 `package.json` 的 `scripts` 里加 `"test": "vitest run"`、`"test:watch": "vitest"`。不需要单独的 vitest 配置文件。
+
+- [ ] **Step 2: 写失败的测试**（`core/__tests__/heat.test.ts`）
+
+```ts
+import { describe, it, expect } from 'vitest'
+import { decayHeat, heatAfterClick } from '../heat'
+
+const DAY = 86_400_000
+
+describe('热度折算', () => {
+  it('没有时间戳就不衰减', () => {
+    expect(decayHeat(5, null, 1_000)).toBe(5)
+    expect(decayHeat(5, undefined, 1_000)).toBe(5)
+  })
+  it('30 天减半，60 天剩四分之一', () => {
+    expect(decayHeat(8, 0, 30 * DAY)).toBeCloseTo(4)
+    expect(decayHeat(8, 0, 60 * DAY)).toBeCloseTo(2)
+  })
+  it('时间戳在未来（时钟偏差）时热度不变', () => {
+    expect(decayHeat(8, 10 * DAY, 0)).toBe(8)
+  })
+  it('点击后 = 折算值 + 1', () => {
+    expect(heatAfterClick(8, 0, 30 * DAY)).toBeCloseTo(5)
+  })
+})
+```
+
+- [ ] **Step 3: 确认失败** — `npm test`，预期 `Failed to resolve import "../heat"`。
+- [ ] **Step 4: 实现 `core/heat.ts`** — 折算公式 `heat × 0.5 ^ (距上次点击天数 / 30)`，时间差为负按 0 算。`settings.ts` 顶部写一行注释说明「所有可调数值集中在本文件」。
+- [ ] **Step 5: 通过** — `npm test` 预期 4 个用例全过。
+- [ ] **Step 6: 类型** — `types/index.ts` 的 `Website` 加上两个可选字段；`npm run type-check` 通过。
+- [ ] **Step 7: Commit**
+
+```bash
+git add frontend/package.json frontend/package-lock.json frontend/src/types/index.ts frontend/src/components/galaxy
+git commit -m "星图阶段1：加入 vitest 与热度折算纯函数"
+```
+
+---
+
+### Task 2: 后端热度
+
+**Files:**
+- Create: `backend/app/heat.py`
+- Modify: `backend/app/db/models.py`（`Website`）、`backend/app/db/init.py`、`backend/app/schemas.py`、`backend/app/routers/websites.py`
+
+**Interfaces:**
+- Produces: `POST /api/websites/{id}/visit` → `{"id": int, "heat": float}`，需要登录，网站不存在返回 404；`GET /api/websites` 每项多出 `heat: float`、`heat_at: str | null`；Python 端 `apply_heat_decay(heat: float, heat_at: datetime | None, now: datetime) -> float`。
+- 时间统一用「不带时区的 UTC」：接口里 `now = datetime.now(timezone.utc).replace(tzinfo=None)`；`apply_heat_decay` 遇到带时区的 `heat_at` 先转成不带时区的 UTC 再算。
+
+- [ ] **Step 1: 实现**
+  - `Website` 加 `heat = fields.FloatField(default=0)`、`heat_at = fields.DatetimeField(null=True)`。
+  - `app/heat.py`：`HALF_LIFE_DAYS = 30` 与 `apply_heat_decay`（`heat_at` 为 `None` 直接返回 `heat`）。
+  - `schemas.py`：`WebsiteOut` 加 `heat: float = 0`、`heat_at: Optional[datetime] = None`；新增 `WebsiteVisitOut(id: int, heat: float)`。
+  - 路由：`visit_website(website_id: int, user: User = Depends(get_current_user))`：取记录（没有则 404）→ `heat = apply_heat_decay(...)`、`heat_at = now` → 保存 → 返回。
+  - `init.py`：新增 `async def ensure_website_heat_columns()`，在 `generate_schemas` 之后、创建超管之前调用。它给**已有**的 `websites` 表补列：用 `Tortoise.get_connection("default").execute_query_dict("PRAGMA table_info(\"websites\")")` 查已有的列名，缺哪列就补哪列——`ALTER TABLE "websites" ADD COLUMN "heat" REAL NOT NULL DEFAULT 0`、`ALTER TABLE "websites" ADD COLUMN "heat_at" TIMESTAMP`。失败只记警告日志，不抛出。
+- [ ] **Step 2: 本地起后端（全新 SQLite）**
+
+```bash
+cd backend && uv sync --locked          # 创建 backend/.venv，已被 gitignore；--locked 不会改 uv.lock
+rm -f db_data/starmap_dev.sqlite3*
+export POSTGRES_SQLITE_DB_PATH=./db_data/starmap_dev.sqlite3 \
+       SUPERADMIN_NAME=starmap_test SUPERADMIN_PASSWORD=starmap_test_pw JWT_SECRET_KEY=starmap_test_secret \
+       RATE_LIMIT_DEFAULT_LIMIT=2000 RATE_LIMIT_LOGIN_LIMIT=100
+uv run python -m app.main               # 后台运行，监听 8000
+curl -s http://127.0.0.1:8000/health    # {"status":"ok"}
+```
+
+- [ ] **Step 3: 接口检查**
+
+```bash
+BASE=http://127.0.0.1:8000/api
+TOKEN=$(curl -s -X POST $BASE/auth/login -H 'Content-Type: application/json' -d '{"username":"starmap_test","password":"starmap_test_pw"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
+AUTH="Authorization: Bearer $TOKEN"
+CAT=$(curl -s -X POST $BASE/categories/ -H "$AUTH" -H 'Content-Type: application/json' -d '{"name":"DEV"}' | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+SITE=$(curl -s -X POST $BASE/websites/ -H "$AUTH" -H 'Content-Type: application/json' -d "{\"name\":\"GitHub\",\"url\":\"https://github.com\",\"category_id\":$CAT}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+curl -s -X POST $BASE/websites/$SITE/visit -H "$AUTH"; echo      # {"id":...,"heat":1.0}
+curl -s -X POST $BASE/websites/$SITE/visit -H "$AUTH"; echo      # heat 2.0
+curl -s $BASE/websites/ | grep -o '"heat[^,]*'                   # "heat": 2.0 和 "heat_at": "20..."
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/websites/999999/visit -H "$AUTH"   # 404
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $BASE/websites/$SITE/visit               # 401
+```
+
+- [ ] **Step 4: SQLite 旧库补列** — 停掉后端。造一个没有热度列的旧表：
+
+```bash
+cd backend && uv run python - <<'EOF'
+import sqlite3
+c = sqlite3.connect("db_data/starmap_old.sqlite3")
+c.executescript('''
+CREATE TABLE "websites" ("id" INTEGER PRIMARY KEY NOT NULL, "name" VARCHAR(255) NOT NULL, "url" VARCHAR(255) NOT NULL,
+  "back_url" VARCHAR(255), "description" TEXT, "sort_order" INT NOT NULL DEFAULT 0,
+  "icon" VARCHAR(255) NOT NULL DEFAULT 'default.webp', "category_id" INT, "owner_id" INT, "created_at" TIMESTAMP NOT NULL);
+INSERT INTO "websites" ("name","url","created_at") VALUES ('OldSite','https://example.com','2026-01-01 00:00:00');
+''')
+c.commit()
+EOF
+```
+
+用同一组环境变量、把 `POSTGRES_SQLITE_DB_PATH` 换成 `./db_data/starmap_old.sqlite3` 启动。预期：`GET /api/websites/` 里有 OldSite 且 `"heat": 0.0`；对它调一次 visit 返回 `1.0`；再重启一次后端，启动无报错且热度仍是 `1.0`。
+
+- [ ] **Step 5: 清理与提交** — 停后端、删除 `db_data/starmap_*.sqlite3*`。
+
+```bash
+git add backend/app
+git commit -m "星图阶段1：网站热度字段、上报接口与旧库补列"
+```
+
+---
+
+### Task 3: 前端记录访问
+
+**Files:**
+- Modify: `frontend/src/api/websites.ts`、`frontend/src/stores/websites.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`core/heat.ts`、`core/__tests__/heat.test.ts`
+
+**Interfaces:**
+- Consumes: Task 1 的 `heatAfterClick`；Task 2 的接口。
+- Produces: `parseHeatAt(value: string | null | undefined): number | null`；`visitWebsiteApi(websiteId: number): Promise<{ id: number; heat: number }>`（`POST /api/websites/${id}/visit`，带 `getAuthHeaders()`，非 2xx 抛错）；store 动作 `recordVisit(websiteId: number): Promise<void>`，并加入 store 的返回对象；`WebsiteResponse` 加 `heat?: number`、`heat_at?: string | null`。
+
+- [ ] **Step 1: 写失败的测试**（追加到 `heat.test.ts`）
+
+```ts
+it('带时区的时间戳按原样解析', () => expect(parseHeatAt('2026-12-08T00:00:00Z')).toBe(Date.UTC(2026, 11, 8)))
+it('不带时区的时间戳按 UTC 解析（后端存的是不带时区的 UTC）', () => expect(parseHeatAt('2026-12-08T00:00:00')).toBe(Date.UTC(2026, 11, 8)))
+it('空值返回 null', () => {
+  expect(parseHeatAt(null)).toBeNull()
+  expect(parseHeatAt(undefined)).toBeNull()
+})
+```
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现**
+  - `parseHeatAt`：字符串里没有 `Z`、`+`、`−` 时区后缀就在末尾补 `Z` 再 `Date.parse`。
+  - `visitWebsiteApi`。
+  - `recordVisit`：① 找不到该网站直接返回；② 本地立即生效——`heatAt = Date.now()`，`heat = heatAfterClick(旧 heat ?? 0, parseHeatAt(旧 heat_at), heatAt)`，写回 `heat` 并把 `heat_at` 设为 `new Date(heatAt).toISOString()`；③ `visitWebsiteApi(id)` 成功后**重新按 id 定位**（期间可能被刷新或删除）并把 `heat` 设为返回值；④ 任何失败都吞掉：不回滚、不提示、不抛出。
+  - `GalaxyView.vue` 三处打开网站的地方先调用 `void websitesStore.recordVisit(id)` 再 `window.open`：星球单击、右键菜单「打开网站」、「打开备用链接」。
+- [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 5: 真实链路检查** — 用 Task 2 Step 2 的环境变量和 `starmap_dev.sqlite3` 起后端（GitHub 的热度此时是 2.0），另开终端 `cd frontend && npm run dev`。用浏览器自动化打开 `http://localhost:3000/login`，以 `starmap_test / starmap_test_pw` 登录进入首页，在页面控制台执行：
+
+```js
+document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('websites').recordVisit(SITE_ID)
+```
+
+然后 `curl -s $BASE/websites/` 里 GitHub 的 `heat` 变成 `3.0`。
+- [ ] **Step 6: Commit**
+
+```bash
+git add frontend/src/api/websites.ts frontend/src/stores/websites.ts frontend/src/components/galaxy
+git commit -m "星图阶段1：打开星球时上报热度"
+```
+
+---
+
+### Task 4: 开发预览页
+
+**Files:**
+- Create: `frontend/src/components/galaxy/dev/mockData.ts`
+- Modify: `frontend/src/main.ts`、`frontend/src/views/Home.vue`
+
+**Interfaces:**
+- Produces: `buildMockData(variant: 'full' | 'small' | 'empty'): { categories: Category[]; websites: Website[] }`；`mockVariantFromLocation(): 'full' | 'small' | 'empty'`（读 `?mock=`，默认 `full`）。
+- `full`：20 个分类，星球数依次为 `[20, 23, 2, 2, 2, 2, 16, 12, 20, 2, 2, 4, 14, 2, 2, 4, 12, 5, 2, 2]`（共 150）。`small`：1 个分类 1 颗星球。`empty`：都没有。
+- 每颗星球按序号确定性生成：`heat = (i × 37) % 29`，`heat_at` 为「现在减去 `((i × 11) % 45)` 天」，状态在五种 `ConnectionStatus` 里循环，`icon` 留空（用首字占位，不发请求）。名称从一个固定名单循环取，名单里必须包含 `仅用于开发预览的超长星球名称用来检查标注截断是否正常工作`（Task 13、14 用它查截断和生产包）。
+
+- [ ] **Step 1: 实现**
+  - `main.ts`：仅当 `import.meta.env.DEV` 时追加路由 `{ path: '/dev/starmap', name: 'dev-starmap', component: Home, meta: { requiresAuth: false, mockData: true } }`。
+  - `Home.vue`：`onMounted` 里若 `route.meta.mockData` 为真，则 `const { buildMockData, mockVariantFromLocation } = await import('@/components/galaxy/dev/mockData')`，把结果写入 `websitesStore.categories`、`websitesStore.websites` 后返回；否则保持 `initData()`。
+- [ ] **Step 2: 浏览器检查** — `npm run dev` 后打开 `http://localhost:3000/dev/starmap`：不跳登录页，画面里有 20 个星团；`?mock=small` 只有 1 个星团 1 颗星球；`?mock=empty` 显示「还没有星团」。控制台没有未捕获异常。
+- [ ] **Step 3: 不进生产包** — `npm run build && ! grep -rl "仅用于开发预览" dist`（找不到即通过）。
+- [ ] **Step 4: Commit**
+
+```bash
+git add frontend/src/main.ts frontend/src/views/Home.vue frontend/src/components/galaxy/dev
+git commit -m "星图阶段1：开发用的星图预览页（模拟数据）"
+```
+
+---
+
+### Task 5: 星团内轨道
+
+**Files:**
+- Create: `core/vec.ts`、`core/clusterOrbits.ts`、`core/__tests__/vec.test.ts`、`core/__tests__/clusterOrbits.test.ts`
+- Modify: `settings.ts`（加 `LAYOUT`）
+
+**Interfaces:**
+- Produces（`vec.ts`）：`interface Vec3 { x: number; y: number; z: number }`、`vec3(x, y, z)`、`vecLength(a)`、`vecDistance(a, b)`、`vecNormalize(a)`（零向量返回 `(0, 1, 0)`）、`vecScale(a, s)`、`vecAdd`、`vecSub`、`vecDot(a, b)`、`vecLerp(a, b, t)`。
+- Produces（`settings.ts`）：`LAYOUT = { planetRadius: 0.92, ringBase: 3.7, ringGap: 2.9, ringCapacityBase: 6, ringCapacityStep: 4, spreadFar: 0.75, clusterMargin: 1.8, coreBaseRadius: 1.4, coreGrowthPerPlanet: 0.1, coreGrowthCap: 8, homeStarRadius: 2.2, mapGap: 4, mapRadiusStep: 14, mapMinMargin: 6, relaxSpringIterations: 120, relaxPolishIterations: 60, relaxPush: 0.6, relaxSpring: 0.03 }`。
+- Produces（`clusterOrbits.ts`）：
+  - `interface PlanetRankInput { id: number; heat: number; heatAt: number | null; sortOrder: number }`
+  - `rankPlanets(planets: PlanetRankInput[], now: number): PlanetRankInput[]`（新数组）
+  - `ringCapacity(ring: number): number`、`packRings(count: number): number[]`（沿用现有实现）
+  - `interface OrbitSlot { id: number; ring: number; slot: number; slots: number; angle: number }`；`assignOrbits(ids: number[]): OrbitSlot[]`（按给定顺序从内环往外填；`angle = slot / slots × 2π + ring × 0.8`）
+  - `ringRadius(ring: number, spread: number): number` = `(ringBase + ring × ringGap) × spread`
+  - `clusterRadius(planetCount: number): number` = 最外环半径（`spread = 1`）+ `clusterMargin`；0 颗时为 3
+  - `coreRadius(planetCount: number): number` = `coreBaseRadius + coreGrowthPerPlanet × min(planetCount, coreGrowthCap)`
+
+- [ ] **Step 1: 写失败的测试**
+
+```ts
+// clusterOrbits.test.ts（节选关键断言；DAY = 86_400_000）
+it('前 6 颗在内环，第 7 颗进第二环', () => {
+  const o = assignOrbits([1, 2, 3, 4, 5, 6, 7])
+  expect(o[0]).toMatchObject({ id: 1, ring: 0, slot: 0, slots: 6 })
+  expect(o[6]).toMatchObject({ id: 7, ring: 1, slot: 0, slots: 10 })
+})
+it('同一环内相位均匀分布', () => {
+  const o = assignOrbits([1, 2, 3])
+  expect(o[1].angle - o[0].angle).toBeCloseTo((2 * Math.PI) / 3)
+})
+it('排在前面的星球分到内环', () =>
+  expect(assignOrbits([9, 8, 7, 6, 5, 4, 3, 2, 1]).find(s => s.id === 9)!.ring).toBe(0))
+it('空列表与单颗', () => {
+  expect(assignOrbits([])).toEqual([])
+  expect(assignOrbits([42])[0]).toMatchObject({ id: 42, ring: 0, slots: 1, angle: 0 })
+})
+it('星团半径：0 颗为 3，6 颗为 5.5，7 颗为 8.4', () => {
+  expect(clusterRadius(0)).toBe(3)
+  expect(clusterRadius(6)).toBeCloseTo(5.5)
+  expect(clusterRadius(7)).toBeCloseTo(8.4)
+})
+it('环半径随展开程度缩放', () => {
+  expect(ringRadius(1, 1)).toBeCloseTo(6.6)
+  expect(ringRadius(1, LAYOUT.spreadFar)).toBeCloseTo(4.95)
+})
+it('核心半径随星球数增长并封顶', () => {
+  expect(coreRadius(0)).toBeCloseTo(1.4)
+  expect(coreRadius(2)).toBeCloseTo(1.6)
+  expect(coreRadius(20)).toBeCloseTo(2.2)
+})
+it('rankPlanets 按折算后的热度降序，并列时按 sort_order 降序、id 升序', () => {
+  const now = 100 * DAY
+  const a = { id: 1, heat: 10, heatAt: now, sortOrder: 1 }
+  const b = { id: 2, heat: 40, heatAt: 0, sortOrder: 99 }   // 折算后约 3.2
+  const c = { id: 3, heat: 10, heatAt: now, sortOrder: 5 }
+  expect(rankPlanets([a, b, c], now).map(p => p.id)).toEqual([3, 1, 2])
+})
+```
+
+`vec.test.ts`：`vecNormalize(vec3(3, 0, 4))` 等于 `(0.6, 0, 0.8)`、`vecNormalize(vec3(0, 0, 0))` 等于 `(0, 1, 0)`、`vecDistance(vec3(1,1,1), vec3(4,5,1))` 为 5、`vecLerp` 两端取值正确。
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现** `vec.ts`、`clusterOrbits.ts`，并在 `settings.ts` 加 `LAYOUT`。
+- [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/components/galaxy/core frontend/src/components/galaxy/settings.ts
+git commit -m "星图阶段1：向量工具与星团内轨道分配"
+```
+
+---
+
+### Task 6: 星图布局
+
+**Files:**
+- Create: `core/hash.ts`、`core/direction.ts`、`core/starMapLayout.ts`、`core/__tests__/direction.test.ts`、`core/__tests__/starMapLayout.test.ts`
+
+**Interfaces:**
+- Consumes: Task 5 的 `vec.ts`、`clusterRadius`、`LAYOUT`；Task 1 的 `decayHeat`。
+- Produces: `hashUnit(seed: number, salt: number): number`（`[0, 1)`，确定性）；`clusterDirection(id: number): Vec3`（单位向量）；
+  - `interface ClusterSpec { id: number; radius: number; heat: number; sortOrder: number; planetCount: number; visible: boolean }`
+  - `interface ClusterPlacement { id: number; position: Vec3; direction: Vec3; rank: number; idealRadius: number }`
+  - `rankClusters(clusters: ClusterSpec[]): ClusterSpec[]`（新数组；热度降序，并列时 `sortOrder` 降序、`planetCount` 降序、`id` 升序）
+  - `layoutStarMap(clusters: ClusterSpec[]): ClusterPlacement[]`（顺序与 `rankClusters` 一致；空输入返回 `[]`）。`direction` 是原点指向该星团的单位向量，`visible` 不参与任何计算。
+
+- [ ] **Step 1: 写失败的测试**
+
+```ts
+// direction.test.ts
+it('同样的输入得到同样的 [0,1) 内的数', () => {
+  expect(hashUnit(7, 1)).toBe(hashUnit(7, 1))
+  expect(hashUnit(7, 1)).not.toBe(hashUnit(7, 2))
+})
+it('方向是单位向量，同一个 id 结果相同', () => {
+  const a = clusterDirection(7)
+  expect(clusterDirection(7)).toEqual(a)
+  expect(vecLength(a)).toBeCloseTo(1, 9)
+})
+it('上下半球都有足够多的星团，且互不相同', () => {
+  const dirs = Array.from({ length: 200 }, (_, i) => clusterDirection(i + 1))
+  expect(dirs.filter(d => d.y > 0.3).length).toBeGreaterThan(50)
+  expect(dirs.filter(d => d.y < -0.3).length).toBeGreaterThan(50)
+  expect(new Set(dirs.map(d => `${d.x},${d.y},${d.z}`)).size).toBe(200)
+})
+
+// starMapLayout.test.ts
+const COUNTS = [20, 23, 2, 2, 2, 2, 16, 12, 20, 2, 2, 4, 14, 2, 2, 4, 12, 5, 2, 2]   // 与预览页一致
+const spec = (id: number, radius: number, heat = 0): ClusterSpec => ({ id, radius, heat, sortOrder: 0, planetCount: 0, visible: true })
+const mockSet = (): ClusterSpec[] => COUNTS.map((n, i) => spec(i + 1, clusterRadius(n)))
+const byId = (out: ClusterPlacement[], id: number) => out.find(c => c.id === id)!
+
+it('空输入返回空数组', () => expect(layoutStarMap([])).toEqual([]))
+it('同样的输入必然得到同样的结果', () => expect(layoutStarMap(mockSet())).toEqual(layoutStarMap(mockSet())))
+it('越热的星团离主星越近，第 0 名的理想半径就是 R_min', () => {
+  const out = layoutStarMap([100, 80, 60, 40, 20, 0].map((heat, i) => spec(i + 1, 4, heat)))
+  expect(vecLength(byId(out, 1).position)).toBeLessThan(vecLength(byId(out, 6).position))
+  expect(byId(out, 1).rank).toBe(0)
+  expect(byId(out, 1).idealRadius).toBeCloseTo(4 + LAYOUT.homeStarRadius + LAYOUT.mapMinMargin)
+})
+it('任意两个星团不重叠', () => {
+  const set = mockSet(); const out = layoutStarMap(set)
+  for (const a of set) for (const b of set) if (a.id < b.id) {
+    expect(vecDistance(byId(out, a.id).position, byId(out, b.id).position))
+      .toBeGreaterThanOrEqual(a.radius + b.radius + LAYOUT.mapGap - 1e-6)
+  }
+})
+it('新增一个星团时，没被它挤到的星团原地不动', () => {
+  const before = layoutStarMap(mockSet())
+  const after = layoutStarMap([...mockSet(), spec(21, 8.4)])
+  for (const b of before) expect(byId(after, b.id).position).toEqual(b.position)
+})
+it('隐藏星团照样占位：改可见性不改变任何位置', () => {
+  const set = mockSet(); const all = layoutStarMap(set)
+  expect(layoutStarMap(set.map((c, i) => (i % 3 === 0 ? { ...c, visible: false } : c)))).toEqual(all)
+})
+it('方向只由 id 决定，热度只改变远近', () => {
+  const a = layoutStarMap([spec(5, 4, 100), spec(9, 4, 0)])
+  const b = layoutStarMap([spec(5, 4, 0), spec(9, 4, 100)])
+  expect(vecNormalize(byId(b, 5).position)).toEqual(vecNormalize(byId(a, 5).position))
+  expect(vecLength(byId(b, 5).position)).toBeGreaterThan(vecLength(byId(a, 5).position))
+})
+it('rankClusters：热度降序，并列时 sort_order 降序、星球数降序、id 升序', () => {
+  const c = [spec(3, 4, 5), spec(1, 4, 5), spec(2, 4, 9), spec(4, 4, 5)]
+  c[0].sortOrder = 0; c[1].sortOrder = 2; c[1].planetCount = 7; c[3].sortOrder = 2
+  expect(rankClusters(c).map(x => x.id)).toEqual([2, 1, 4, 3])
+})
+```
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现** — 哈希与方向的写法是固定的（结果必须逐位可复现，测试里的「原地不动」依赖它）：
+
+```ts
+export function hashUnit(seed: number, salt: number): number {
+  let x = (Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(salt + 0x7f4a7c15, 0xc2b2ae35)) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b) >>> 0
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296
+}
+// clusterDirection(id)：y = 2 × hashUnit(id, 1) − 1，φ = 2π × hashUnit(id, 2)，
+// r = √(1 − y²)，返回 (r·cosφ, y, r·sinφ)
+```
+
+`layoutStarMap` 的算法：
+
+```
+m = clusters.length；R_min = 最大 radius + homeStarRadius + mapMinMargin
+按 rankClusters 排序；第 k 名：idealRadius = R_min + mapRadiusStep × √k
+固有方向 = clusterDirection(id)；锚点 = 方向 × idealRadius；位置初值 = 锚点
+重复 relaxSpringIterations 次：一轮松弛(带弹簧)；再重复 relaxPolishIterations 次：一轮松弛(不带弹簧)
+direction = vecNormalize(position)；返回排好序的 ClusterPlacement
+
+一轮松弛(带弹簧)：
+  对每一对 (i, j)，i < j：dist = |pos[j] − pos[i]|，minD = radius_i + radius_j + mapGap
+    若 dist < minD：沿连线推开各 (minD − dist) / 2 × relaxPush（dist 为 0 时连线取 (0,1,0)）
+  带弹簧时：每个 pos[i] += (锚点_i − pos[i]) × relaxSpring
+```
+
+- [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/components/galaxy/core
+git commit -m "星图阶段1：确定性哈希、星团方向与星图布局"
+```
+
+---
+
+### Task 7: 时间膨胀、球坐标、拾取、标注避让
+
+**Files:**
+- Create: `core/dilation.ts`、`core/spherical.ts`、`core/picking.ts`、`core/labelLayout.ts` 及对应的 `core/__tests__/*.test.ts`
+- Modify: `settings.ts`（加 `CAMERA`、`DILATION`、`PICKING`、`LABELS`）
+
+**Interfaces:**
+- Produces（`settings.ts`）：
+  - `CAMERA = { fov: 45, orbitSensitivity: 0.005, polarMinDeg: 8, polarMaxDeg: 172, smoothRate: 10, inertiaKeepPerSecond: 0.02, panFactor: 0.0016, minDistance: 3, maxDistanceFactor: 1.6, targetLimit: 1.3, defaultPolarDeg: 62, defaultAzimuthDeg: -35, focusFill: 0.7, overviewPadding: 1.05, flightSeconds: 1.2 }`
+  - `DILATION = { nearRadii: 3, farRadii: 12, nearTimeScale: 0.04, orbitLineNear: 0.22, iconFar: 0.5, iconNear: 1, hoverClusterTimeScale: 0.15, hoverLockSeconds: 0.15 }`
+  - `PICKING = { planetMinPx: 16, planetScale: 1.25, planetPadPx: 4, clusterCorePx: 20, dragThresholdPx: 8, touchDragThresholdPx: 12, dropTargetPx: 120 }`
+  - `LABELS = { planetCandidateProximity: 0.3, padding: 4, fadeRate: 8, maxWidthPx: 220 }`
+- Produces:
+  - `dilation.ts`：`smoothstep(edge0, edge1, x)`、`proximity(cameraDistance, clusterRadius)`（`1 − smoothstep(3, 12, 距离 ÷ 半径)`）、`timeScaleFor(p)`（`1 → 0.04` 线性）、`spreadFor(p)`（`0.75 → 1`）、`orbitLineOpacityFor(p)`（`0 → 0.22`）、`iconOpacityFor(p)`（`0.5 → 1`）
+  - `spherical.ts`：`interface Spherical { azimuth: number; polar: number }`（极角从 +Y 量起；镜头位置 = 目标点 + 距离 × `(sin p·cos a, cos p, sin p·sin a)`）、`sphericalFromDirection(dir: Vec3): Spherical`、`directionFromSpherical(s: Spherical): Vec3`、`shortestAngleDelta(from, to)`（落在 `(−π, π]`）、`clampPolar(polar)`（限制到 `CAMERA.polarMinDeg`–`polarMaxDeg`）
+  - `picking.ts`：`interface ScreenPoint { x: number; y: number; depth: number }`、`interface PlanetScreen extends ScreenPoint { id: number; radius: number }`、`interface ClusterScreen extends ScreenPoint { id: number; radius: number }`、`type Pick = { kind: 'planet'; id: number } | { kind: 'cluster'; id: number } | null`、`pickAt(px, py, planets: PlanetScreen[], clusters: ClusterScreen[]): Pick`、`interface PressedTarget { pick: Pick; object: { x: number; y: number } }`、`resolveClick(pressed: PressedTarget | null, pointerUp: { x: number; y: number }, objectNow: { x: number; y: number } | null, thresholdPx = PICKING.dragThresholdPx): Pick | null`
+  - `labelLayout.ts`：`interface LabelCandidate { key; x; y; width; height; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`、`interface Obstacle { x: number; y: number; radius: number }`、`interface LabelPlacement { key: string; visible: boolean }`、`placeLabels(candidates: LabelCandidate[], obstacles: Obstacle[], viewport: { width: number; height: number }, padding = LABELS.padding): LabelPlacement[]`（输出顺序即放置顺序：`forced` 最先，其余按 `priority` 降序、同分保持输入顺序）
+
+- [ ] **Step 1: 写失败的测试**
+
+```ts
+// dilation.test.ts
+it('镜头在 3 倍星团半径以内接近度为 1，12 倍以外为 0', () => {
+  expect(proximity(30, 10)).toBe(1)
+  expect(proximity(5, 10)).toBe(1)
+  expect(proximity(120, 10)).toBe(0)
+  expect(proximity(999, 10)).toBe(0)
+})
+it('区间内单调', () => {
+  expect(proximity(75, 10)).toBeGreaterThan(proximity(90, 10))
+  expect(proximity(90, 10)).toBeGreaterThan(proximity(105, 10))
+  expect(proximity(90, 10)).toBeGreaterThan(0)
+  expect(proximity(90, 10)).toBeLessThan(1)
+})
+it('各系数在两端取规定值', () => {
+  expect(timeScaleFor(0)).toBe(1)
+  expect(timeScaleFor(1)).toBeCloseTo(0.04)
+  expect(spreadFor(0)).toBeCloseTo(0.75)
+  expect(spreadFor(1)).toBe(1)
+  expect(orbitLineOpacityFor(0)).toBe(0)
+  expect(orbitLineOpacityFor(1)).toBeCloseTo(0.22)
+  expect(iconOpacityFor(0)).toBeCloseTo(0.5)
+  expect(iconOpacityFor(1)).toBe(1)
+})
+it('星团半径为 0 时不产生 NaN', () => expect(Number.isNaN(proximity(10, 0))).toBe(false))
+
+// spherical.test.ts
+it('方向与球坐标互逆', () => {
+  for (const d of [vec3(0, 1, 0), vec3(0, -1, 0), vec3(1, 0, 0), vec3(0.3, 0.5, -0.81)]) {
+    const n = vecNormalize(d)
+    const r = directionFromSpherical(sphericalFromDirection(n))
+    expect(r.x).toBeCloseTo(n.x, 9); expect(r.y).toBeCloseTo(n.y, 9); expect(r.z).toBeCloseTo(n.z, 9)
+  }
+})
+it('正上方的极角为 0', () => expect(sphericalFromDirection(vec3(0, 1, 0)).polar).toBeCloseTo(0))
+it('最短角差落在 (−π, π]', () => {
+  expect(shortestAngleDelta(0.1, -0.1)).toBeCloseTo(-0.2)
+  expect(shortestAngleDelta(3, -3)).toBeCloseTo(2 * Math.PI - 6)
+})
+it('极角被限制在 8°–172°', () => {
+  expect(clampPolar(0)).toBeCloseTo((8 * Math.PI) / 180)
+  expect(clampPolar(Math.PI)).toBeCloseTo((172 * Math.PI) / 180)
+})
+
+// picking.test.ts
+const P = (id: number, x: number, y: number, radius = 6, depth = 50): PlanetScreen => ({ id, x, y, radius, depth })
+const C = (id: number, x: number, y: number, radius: number, depth = 100): ClusterScreen => ({ id, x, y, radius, depth })
+it('很小的星球也有 16 像素的可点半径', () => {
+  expect(pickAt(14, 0, [P(1, 0, 0, 2)], [])).toEqual({ kind: 'planet', id: 1 })
+  expect(pickAt(18, 0, [P(1, 0, 0, 2)], [])).toBeNull()
+})
+it('多个命中时取离指针最近的', () =>
+  expect(pickAt(10, 0, [P(1, 0, 0), P(2, 12, 0)], [])).toEqual({ kind: 'planet', id: 2 }))
+it('屏幕距离并列时取更靠前的', () =>
+  expect(pickAt(6, 0, [P(1, 0, 0, 6, 80), P(2, 12, 0, 6, 30)], [])).toEqual({ kind: 'planet', id: 2 }))
+it('落在星团轨道盘内算点中星团', () =>
+  expect(pickAt(60, 0, [], [C(3, 0, 0, 80)])).toEqual({ kind: 'cluster', id: 3 }))
+it('星球优先于它所在的星团', () =>
+  expect(pickAt(5, 0, [P(7, 0, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
+it('什么都没点中返回 null', () => expect(pickAt(500, 500, [P(1, 0, 0)], [C(3, 0, 0, 80)])).toBeNull())
+it('指针没动、目标没动：等于按下时的目标', () => {
+  const pressed = { pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } } as PressedTarget
+  expect(resolveClick(pressed, { x: 103, y: 102 }, { x: 101, y: 100 })).toEqual({ kind: 'planet', id: 1 })
+})
+it('指针移动超过阈值：作废', () =>
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } }, { x: 110, y: 100 }, { x: 100, y: 100 })).toBeNull())
+it('目标自己移走了：作废，不会点错', () =>
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } }, { x: 101, y: 100 }, { x: 130, y: 100 })).toBeNull())
+it('没有按下记录或目标已不存在：null', () => {
+  expect(resolveClick(null, { x: 0, y: 0 }, { x: 0, y: 0 })).toBeNull()
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 0, y: 0 } }, { x: 0, y: 0 }, null)).toBeNull()
+})
+
+// labelLayout.test.ts
+const VP = { width: 1000, height: 800 }
+const L = (key: string, x: number, y: number, priority: number, forced = false): LabelCandidate =>
+  ({ key, x, y, priority, width: 100, height: 20, baseOpacity: 1, forced, highlight: false })
+const shown = (r: LabelPlacement[]) => r.filter(p => p.visible).map(p => p.key)
+it('重叠时优先级高的留下', () => expect(shown(placeLabels([L('a', 100, 100, 1), L('b', 110, 100, 5)], [], VP))).toEqual(['b']))
+it('不重叠的都留下', () => expect(shown(placeLabels([L('a', 100, 100, 1), L('b', 300, 100, 1)], [], VP))).toEqual(['a', 'b']))
+it('forced 的一定显示，即使和别的重叠', () =>
+  expect(shown(placeLabels([L('a', 100, 100, 9), L('b', 110, 100, 1, true)], [], VP))).toEqual(['b', 'a']))
+it('让开障碍圆', () => expect(shown(placeLabels([L('a', 100, 100, 1)], [{ x: 140, y: 100, radius: 10 }], VP))).toEqual([]))
+it('屏幕外的不显示', () => {
+  const r = placeLabels([L('a', -200, 100, 1), L('b', 5000, 100, 1)], [], VP)
+  expect(r.every(p => !p.visible)).toBe(true)
+})
+it('没有候选返回空数组', () => expect(placeLabels([], [], VP)).toEqual([]))
+```
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现**
+  - `pickAt`：星球命中条件 `距离 ≤ max(radius × planetScale + planetPadPx, planetMinPx)`，多个命中取屏幕距离最小者，并列取 `depth` 小者；没有星球命中再看星团：`到核心的距离 ≤ clusterCorePx` 或 `≤ 轨道盘半径`，取到核心最近者。
+  - `resolveClick`：按下记录为空、目标已不存在、指针位移 > 阈值、目标位移 > 阈值，任一成立返回 `null`，否则返回 `pressed.pick`。
+  - `placeLabels`：按上述顺序放置；标注矩形四周留 `padding`，与已放置的矩形或任一障碍圆相交则 `visible = false`；矩形完全在视口外也 `false`。
+- [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/components/galaxy/core frontend/src/components/galaxy/settings.ts
+git commit -m "星图阶段1：时间膨胀、球坐标、屏幕拾取与标注避让"
+```
+
+---
+
+### Task 8: 把场景拆出组件，换上镜头状态机
+
+把 1330 行的 `GalaxyView.vue` 拆开，行为保持不变（网格布局此时原样保留，Task 10 才替换）；镜头改由纯类 `CameraRig` 驱动。这是本阶段最大的一次搬动，只做「搬家 + 镜头」，不要顺手改布局和视觉。
+
+**Files:**
+- Create: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`scene/StarScene.ts`、`scene/assets.ts`、`scene/cameraAdapter.ts`
+- Modify: `frontend/src/components/galaxy/GalaxyView.vue`
+
+**Interfaces:**
+- Consumes: `vec.ts`、`spherical.ts`、`CAMERA`、`decayHeat`、`Pick`、`PlanetScreen`、`ClusterScreen`。
+- Produces（`core/cameraRig.ts`）：
+  - `interface CameraState { target: Vec3; azimuth: number; polar: number; distance: number }`
+  - `interface CameraRigBounds { overviewDistance: number; mapRadius: number }`
+  - `class CameraRig`：`constructor(bounds: CameraRigBounds)`；`setBounds(bounds)`；`setLens(fovRad: number, aspect: number)`；`current(): CameraState`（平滑后的当前值）；`goal(): CameraState`；`overviewState(): CameraState`（看原点、默认方位角与极角、`overviewDistance`）；`zoomRatio(): number`；`jumpTo(state: Partial<CameraState>)`（立即跳转，缺的字段沿用当前值）；`flyTo(state: Partial<CameraState>, seconds = CAMERA.flightSeconds)`（缺的字段沿用当时的目标值；easeInOutCubic；方位角走最短弧）；`cancelFlight()`（目标值设为当前值）；`isFlying()`；`pan(dxPx, dyPx)`；`zoom(factor, cursorNdcX = 0, cursorNdcY = 0)`；`update(dt)`。
+  - `pan`：目标点减去「镜头右方向 × dx」、加上「镜头上方向 × dy」，再乘 `距离 × panFactor`；镜头右方向 = `(sin a, 0, −cos a)`，上方向 = `(−cos p·cos a, sin p, −cos p·sin a)`。目标点长度超过 `mapRadius × targetLimit` 时缩回到边界。
+  - `zoom`：`新距离 = clamp(目标距离 × factor, minDistance, overviewDistance × maxDistanceFactor)`；设实际比例 `k = 新距离 ÷ 原目标距离`，目标点加上 `(右方向 × cursorNdcX × halfW + 上方向 × cursorNdcY × halfH) × (1 − k)`，其中 `halfH = 原目标距离 × tan(fov / 2)`、`halfW = halfH × aspect`；然后同样限制在包围球内。
+  - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。
+- Produces（`scene/cameraAdapter.ts`）：`applyCameraState(camera: THREE.PerspectiveCamera, state: CameraState): void`（位置 = 目标点 + 距离 × `directionFromSpherical`，再 `lookAt` 目标点；`camera.up` 固定为 `(0, 1, 0)`）。
+- Produces（`scene/StarScene.ts`）：
+  - `interface SceneCategory { id: number; name: string; sortOrder: number; visible: boolean }`、`interface SceneWebsite { id: number; categoryId: number; name: string; icon?: string; sortOrder: number; heat: number; heatAt: number | null; status: ConnectionStatus }`、`interface SceneData { categories: SceneCategory[]; websites: SceneWebsite[]; now: number }`
+  - `class StarScene`：`readonly camera: THREE.PerspectiveCamera`；`constructor(canvas: HTMLCanvasElement)`；`resize(width, height)`；`setData(data: SceneData)`（整体重建，先释放旧对象）；`setStatuses(statuses: Array<{ id: number; status: ConnectionStatus }>)`；`setDimmed(keepIds: ReadonlySet<number> | null)`；`setEditMode(on: boolean)`；`update(dt: number, hover: Pick)`（每帧更新对象并渲染）；`pickByRay(ndcX, ndcY): Pick`（沿用现有的星球射线检测，Task 11 会换成屏幕拾取）；`screenPoints(): { planets: PlanetScreen[]; clusters: ClusterScreen[] }`；`focusView(categoryId: number | null): { state: CameraState; clusterId: number | null }`；`bounds(): CameraRigBounds`；`debugState(): StarMapDebug`；`dispose()`
+  - `interface StarMapDebug { camera: CameraState; zoomRatio: number; flying: boolean; hover: Pick; clusters: Array<{ id; name; position: Vec3; radius; screen: { x; y; radius } }>; planets: Array<{ id; name; clusterId; position: Vec3; orbitRadius; screen: { x; y; radius } }> }`
+  - `overviewDistance()` = 包围球半径 `÷ sin(min(fovV, fovH) / 2) × overviewPadding`；`bounds()` 的 `mapRadius` = 包围球半径。
+- `GalaxyView.vue` 只保留：模板、提示、右键菜单与三个处理函数、拖拽落点、store 监听、指针事件、生命周期。每帧顺序：`rig.setBounds(scene.bounds())` → `rig.setLens(...)` → `rig.update(dt)` → `applyCameraState` → `scene.update(dt, hover)`。
+- 开发钩子：`import.meta.env.DEV` 时 `window.__starmap = { rig, scene }`，卸载时删除。
+
+- [ ] **Step 1: 写失败的测试**（`core/__tests__/cameraRig.test.ts`）
+
+```ts
+const BOUNDS = { overviewDistance: 200, mapRadius: 100 }
+const HOME = { target: vec3(0, 0, 0), azimuth: 0, polar: Math.PI / 2, distance: 200 }
+const run = (rig: CameraRig, seconds: number) => { for (let t = 0; t < seconds - 1e-9; t += 1 / 60) rig.update(1 / 60) }
+
+it('flyTo 在规定时长后到达目标并结束飞行', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.flyTo({ distance: 50 })
+  expect(rig.isFlying()).toBe(true)
+  run(rig, CAMERA.flightSeconds + 0.1)
+  expect(rig.current().distance).toBeCloseTo(50, 5)
+  expect(rig.isFlying()).toBe(false)
+})
+it('飞行途中取消：停在当前位置，之后不再移动', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.flyTo({ distance: 50 }); run(rig, 0.4); rig.cancelFlight()
+  const d = rig.current().distance
+  expect(d).toBeGreaterThan(50); expect(d).toBeLessThan(200)
+  run(rig, 2)
+  expect(rig.current().distance).toBeCloseTo(d, 5)
+})
+it('flyTo 只传部分字段时其余沿用当时的目标值', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.flyTo({ distance: 50 }); run(rig, 2)
+  expect(rig.current().target).toEqual(HOME.target)
+  expect(rig.current().azimuth).toBeCloseTo(0)
+})
+it('update 平滑逼近目标值', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.zoom(0.5); run(rig, 2)
+  expect(rig.current().distance).toBeCloseTo(100, 3)
+})
+it('zoom 朝指针推进：指针在右侧时目标点向镜头右方偏移', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME); rig.setLens(Math.PI / 4, 2)
+  rig.zoom(0.5, 1, 0)
+  expect(rig.goal().distance).toBeCloseTo(100)
+  const halfW = 200 * Math.tan(Math.PI / 8) * 2
+  expect(rig.goal().target.z).toBeCloseTo(-0.5 * halfW)
+  expect(rig.goal().target.x).toBeCloseTo(0)
+})
+it('zoom 有距离上下限', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.zoom(0.001); expect(rig.goal().distance).toBeCloseTo(CAMERA.minDistance)
+  rig.jumpTo(HOME); rig.zoom(100); expect(rig.goal().distance).toBeCloseTo(200 * CAMERA.maxDistanceFactor)
+})
+it('pan 沿镜头的右、上方向移动目标点', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.pan(100, 0)
+  expect(rig.goal().target.z).toBeCloseTo(100 * 200 * CAMERA.panFactor)
+  rig.pan(0, 100)
+  expect(rig.goal().target.y).toBeCloseTo(100 * 200 * CAMERA.panFactor)
+})
+it('目标点不会跑出全图包围球的 targetLimit 倍', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  for (let i = 0; i < 50; i++) rig.pan(500, 0)
+  expect(vecLength(rig.goal().target)).toBeLessThanOrEqual(100 * CAMERA.targetLimit + 1e-6)
+})
+it('overviewState 是看原点的默认全景视角', () => {
+  const o = new CameraRig(BOUNDS).overviewState()
+  expect(o.target).toEqual(vec3(0, 0, 0))
+  expect(o.distance).toBe(200)
+  expect(o.azimuth).toBeCloseTo((-35 * Math.PI) / 180, 9)
+  expect(o.polar).toBeCloseTo((62 * Math.PI) / 180, 9)
+})
+it('zoomRatio 是当前距离相对全景距离的比例', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, distance: 50 })
+  expect(rig.zoomRatio()).toBeCloseTo(0.25)
+})
+```
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现 `core/cameraRig.ts` 与 `scene/cameraAdapter.ts`** — 通过。
+- [ ] **Step 4: 拆出 `scene/StarScene.ts` 与 `scene/assets.ts`**
+  - `assets.ts`：`createHaloTexture`、`createPlanetTexture`、`createCharSprite`、`createLabelSprite`（原样搬入）。
+  - `StarScene.ts`：`initScene` → 构造函数；`resize`；`disposeScene / buildScene / createPlanet` → `setData`（网格布局代码原样搬入）；`syncStatuses / applySearch` → `setStatuses / setDimmed`；`animate` 里除镜头和提示跟随之外的全部内容 → `update`，末尾渲染。沿用 `disposables` 模式。
+  - 场景不再直接读 store：`GalaxyView.vue` 里新增 `buildSceneData(): SceneData`，从 `websitesStore.categories`（`visible = !isCategoryHidden(id)`）、`websitesStore.websites`（`heatAt = parseHeatAt(heat_at)`）组装，`structureKey` 变化时调用 `setData`。没有对应分类的网站不进入 `SceneData`。
+- [ ] **Step 5: 改写 `GalaxyView.vue` 的镜头与事件** — 首次构建后 `rig.jumpTo(rig.overviewState())`；拖动平移改调 `rig.pan`；滚轮改调 `rig.zoom(deltaY > 0 ? 1.12 : 0.89)`；聚焦与回全景改调 `rig.flyTo(scene.focusView(id).state)`；重建场景后保持原来的「聚焦中的星团还在就继续聚焦，否则回全景」。
+- [ ] **Step 6: 通过** — `npm test`、`npm run type-check`、`npm run build`。
+- [ ] **Step 7: 浏览器检查**（`npm run dev`，打开 `/dev/starmap`）
+  - 画面内容与改造前相当：20 个星团、150 颗星球、状态色与轨道都在；控制台无异常。（星团会比改造前小一些——全景距离改成了按包围球计算，Task 10 换成三维布局后才是最终效果。）
+  - `__starmap.rig.zoomRatio()` 滚轮向上后变小；拖动后 `__starmap.rig.current().target` 改变。
+  - 侧边栏点一个分类：`__starmap.scene.debugState().flying` 先为 `true`，约 1.2 秒后为 `false`，`camera.target` 等于该星团的 `position`；点「回到全景」后恢复。
+  - `?mock=small`、`?mock=empty` 都正常显示，无异常（Review Focus 1）。
+  - **数据在交互途中变化**（Review Focus 3）：悬停一颗星球让提示出现，然后在侧边栏切换另一个分类的可见性——无异常，提示消失（悬停已清空），镜头停留在原处。
+- [ ] **Step 8: Commit**
+
+```bash
+git add frontend/src/components/galaxy
+git commit -m "星图阶段1：场景拆出组件，镜头改由 CameraRig 驱动"
+```
+
+---
+
+### Task 9: 自由环绕镜头
+
+**Files:**
+- Modify: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
+
+**Interfaces:**
+- Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——取消飞行；`goal.azimuth −= dx × orbitSensitivity`；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，镜头升高、更俯视）。
+- 惯性：`orbit` 的每次调用把增量累加；`update(dt)` 时若这一帧有增量，速度 = 增量 ÷ `dt`，只应用增量；若没有增量，`goal.azimuth += 角速度 × dt`、极角同理，速度每秒乘 `inertiaKeepPerSecond`，绝对值小于 `0.02 rad/s` 时归零。
+- `GalaxyView.vue` 的事件映射：
+  - 左键拖空白处、以及普通模式下从星球上开始的拖动 → 环绕；编辑模式下从星球上开始的拖动仍是拖星球（Task 11 改造）。
+  - 右键拖、中键拖、Shift + 左键拖 → 平移；右键按下后没超过阈值就松开 → 右键菜单。
+  - 滚轮 → `rig.zoom(滚轮系数, 指针的 NDC x, 指针的 NDC y)`。
+  - 双击没有点中任何东西的位置 → 飞回全景；Esc → 若在聚焦就飞回全景。
+  - 触屏：单指拖环绕；双指捏合缩放（朝两指中点）、双指移动平移；点按等于单击。
+  - 用 `setPointerCapture`；`pointerup`、`pointercancel`、`lostpointercapture` 以及指针离开画布时都要结束拖动并清掉悬停。
+
+- [ ] **Step 1: 写失败的测试**（追加）
+
+```ts
+it('orbit 按拖动量改变方位角', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.orbit(100, 0)
+  expect(rig.goal().azimuth).toBeCloseTo(-100 * CAMERA.orbitSensitivity)
+})
+it('极角被限制在 8°–172°', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.orbit(0, -1e6); expect(rig.goal().polar).toBeCloseTo((172 * Math.PI) / 180)
+  rig.orbit(0, 2e6); expect(rig.goal().polar).toBeCloseTo((8 * Math.PI) / 180)
+})
+it('松手后有余势，并会停下来', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.orbit(10, 0); rig.update(1 / 60)
+  const a0 = rig.goal().azimuth
+  run(rig, 0.3); const a1 = rig.goal().azimuth
+  expect(Math.abs(a1 - a0)).toBeGreaterThan(1e-4)
+  run(rig, 3); const a2 = rig.goal().azimuth
+  run(rig, 1)
+  expect(Math.abs(rig.goal().azimuth - a2)).toBeLessThan(1e-6)
+})
+it('用户操作会取消飞行', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.flyTo({ distance: 50 }); rig.orbit(1, 0)
+  expect(rig.isFlying()).toBe(false)
+})
+```
+
+- [ ] **Step 2: 确认失败** — `npm test`。
+- [ ] **Step 3: 实现 `orbit` 与惯性；改写 `GalaxyView.vue` 的指针事件**
+- [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 5: 浏览器检查**（`/dev/starmap`）
+  - 左右拖动 300 像素：`__starmap.rig.current().azimuth` 明显变化；上下拖动：`polar` 变化且始终在 8°–172° 之间。松手后继续滑一小段再停。
+  - 把指针放在某个星团上滚轮向上：该星团在 `debugState().clusters` 里的 `screen.x / y` 基本不动（±10 像素内）、`screen.radius` 变大。
+  - 右键拖动平移；右键按住不动松开弹出菜单；双击空白处回到全景；Esc 同样回到全景。
+  - **在画布外松开**（Review Focus 2）：在画布内按下并拖动，把指针移到画布外松开——之后不拖动时 `rig.goal()` 不再变化；悬停一颗星球后把指针移出画布——提示消失、`debugState().hover` 为 `null`。
+- [ ] **Step 6: Commit**
+
+```bash
+git add frontend/src/components/galaxy/core frontend/src/components/galaxy/GalaxyView.vue
+git commit -m "星图阶段1：可自由环绕、朝指针推进的镜头"
+```
+
+---
+
+### Task 10: 三维星图进场景
+
+**Files:**
+- Create: `frontend/src/components/galaxy/accents.ts`
+- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`frontend/src/components/layout/Sidebar.vue`
+
+**Interfaces:**
+- Consumes: Task 6 的 `layoutStarMap`、`rankClusters`、`ClusterSpec`、`hashUnit`；Task 7 的 `sphericalFromDirection`、`clampPolar`、`CAMERA`。
+- Produces: `accents.ts` 导出 `ACCENTS`（现有的八个颜色）和 `accentForCategory(id: number): string` = `ACCENTS[Math.floor(hashUnit(id, 7) * 8) % 8]`。
+- `StarScene` 的变化：
+  - `setData` 用星图布局替换网格：对**全部**分类生成 `ClusterSpec`（`radius = clusterRadius(该分类的星球数)`、`heat = Σ decayHeat(星球)`、`sortOrder`、`planetCount`、`visible`），`layoutStarMap` 后把星团组摆到 `position`。隐藏的星团整组 `visible = false`，不参与拾取。
+  - 星团核心的半径改用 `coreRadius(星球数)`（取代原来固定的 1.4 倍缩放），呼吸发光的效果保留。
+  - 星团的轨道面垂直于航线：`axis = placement.direction`，用 `axis` 构造两个正交基向量 `u`、`v`（`axis` 接近 `(0, ±1, 0)` 时用 `(1, 0, 0)` 起手），星球位置 = `cos(angle) × r × u + sin(angle) × r × v + 浮动 × axis`。可以给每个星团加一个由 `hashUnit(id, 11)` 决定的固定小倾角（不超过 25°），让轨道面朝向更有变化。
+  - 新增主星（原点处，半径 `LAYOUT.homeStarRadius`，暖白色自发光球加一个小的光晕精灵）和航线（每个可见星团一条从原点到核心的细线，颜色取星团主色，不透明度 `0.08 + 0.3 × 热度占比`，热度占比 = 该星团热度 ÷ 最热星团热度，没有热度时全部取 0.08）。
+  - `overviewDistance()`、`bounds()` 的包围球 = 各可见星团的 `|position| + radius` 的最大值。
+  - `focusView(categoryId)`：`spherical = clampPolar(sphericalFromDirection(placement.direction))`（镜头停在星团外侧、沿航线回望主星），`distance = clusterRadius ÷ (focusFill × min(tan(fovV / 2), tan(fovH / 2)))`。全景用 `rig.overviewState()` 的方位角与极角（通过返回的 `state` 体现）。
+  - `debugState()` 的每个星团增加 `rank: number`、`accent: string`。
+- `Sidebar.vue`：删掉手抄的 `ACCENTS` 与 `accentColor(index)`，改用 `accentForCategory(category.id)`。
+
+- [ ] **Step 1: 实现 `accents.ts`**，`GalaxyView.vue` / `StarScene.ts` 与 `Sidebar.vue` 改用它。
+- [ ] **Step 2: 实现 `setData` 的星图布局、主星、航线、轨道面朝向**，更新 `overviewDistance`、`bounds`、`focusView`、`debugState`。
+- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`、`npm run build`。
+- [ ] **Step 4: 浏览器检查**（`/dev/starmap`，在控制台读 `__starmap.scene.debugState()`）
+  - `clusters.length === 20`；`rank` 为 0 的星团，其 `position` 的长度是所有星团里最小的。
+  - 任意两个可见星团：`position` 间的距离 ≥ 两个 `radius` 之和 + 4 − 0.001。
+  - 在侧边栏隐藏一个分类再显示：其余星团的 `position` 逐值不变。
+  - 侧边栏每个分类前的圆点颜色，与 `debugState()` 里同 `id` 星团的 `accent` 一致（读取圆点的 `backgroundColor` 并转成十六进制比较）。
+  - 截图里能看到中心的主星、每个星团一条连线通向主星；星团的轨道面朝向各不相同。
+  - 聚焦一个星团并等飞行结束：`rig.current()` 对应的镜头位置 ≈ `position + direction × distance`（把 `spherical` 换算成方向后比较，误差 < 0.5），`camera.target` 等于 `position`。
+  - `?mock=small`：只有一个星团，位于 `R_min` 处；`?mock=empty`：只有主星，无异常。
+
+这个任务之后、Task 11 完成之前，编辑模式里拖动星球会不准（它还沿旧的水平面拖动），不用处理。
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/components/galaxy frontend/src/components/layout/Sidebar.vue
+git commit -m "星图阶段1：星团改为三维星图布局，加入主星与航线，星团主色按分类固定"
+```
+
+---
+
+### Task 11: 屏幕空间拾取与点击语义
+
+**Files:**
+- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
+
+**Interfaces:**
+- Consumes: Task 7 的 `pickAt`、`resolveClick`、`PressedTarget`、`PICKING`。
+- Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): void`、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。
+- `GalaxyView.vue` 的指针逻辑：
+  - 指针移动：`pickAt(x, y, ...scene.screenPoints())` 得到悬停目标；星球 → 光标 `pointer` + 提示；星团 → 光标 `pointer`；否则 `grab`。
+  - 按下：记录 `PressedTarget`（拾取结果 + 该目标的屏幕坐标）。编辑模式下按在星球上则它是拖拽候选。
+  - 松开：`resolveClick(pressed, 松开位置, 该目标当前的屏幕坐标)`。结果为星球 → 普通模式打开网站（先 `recordVisit`）、编辑模式打开编辑对话框；结果为星团 → 聚焦该星团。
+  - 拖动阈值 8 像素，触屏 12 像素（`event.pointerType === 'touch'`）。
+  - 右键菜单：按右键时的拾取结果，星球菜单或星团菜单。
+  - 编辑模式拖星球（设计文档 §5.10）：超过阈值后 `beginPlanetDrag`；移动时 `dragPlanetTo(id, 指针 NDC)`，目标星团 = `screenPoints().clusters`（排除它自己所在的星团）里离指针不超过 `dropTargetPx` 的最近者，调用 `setDropTarget`；松开后用现有的 `applyDrop` 提交，再 `endDrag`。
+
+- [ ] **Step 1: 实现 `StarScene` 的四个拖拽方法和 `screenPoints` 的星团半径**（轨道盘在屏幕上的半径取「核心到最外环上 8 个采样点的屏幕距离」的最大值）。
+- [ ] **Step 2: 改写 `GalaxyView.vue` 的拾取、点击、右键、编辑拖拽**
+- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
+  - 在 `?mock=small` 里，从那颗星球的屏幕位置朝**背离星团核心的一侧**偏 12 像素处点击：打开了该网站（浏览器自动化里能等到新页面事件）；同一方向偏 24 像素处点击：没有打开网站（这一下会落在轨道盘里，变成聚焦星团）。
+  - 点击星团核心或轨道盘内的空白：飞向该星团；`debugState().hover` 在指针移到轨道盘内时是 `{ kind: 'cluster', id }`。
+  - 在星球上按下、移动 10 像素后松开：没有打开网站，而是变成了环绕或平移。
+  - 右键星球弹出星球菜单，右键星团空白处弹出星团菜单。
+  - 编辑模式（右上角铅笔）：`?mock=full` 里把「DEV」的一颗星球拖到「MiDuo」的核心附近，途中 MiDuo 的核心放大；松开后 toast 提示「星球已移动」。（预览页没有后端，上报会失败并弹「移动失败」提示——这是预期的，确认拖拽过程中目标星团有高亮、松开后星球回到原位即可。）
+  - 悬停一颗星球时它的提示跟随，指针移到它的名字标注上（Task 13 之后才适用，此处跳过）。
+- [ ] **Step 5: Commit**
+
+```bash
+git add frontend/src/components/galaxy
+git commit -m "星图阶段1：屏幕空间拾取、点星团聚焦、编辑模式拖拽适配立体布局"
+```
+
+---
+
+### Task 12: 时间膨胀与悬停锁定
+
+**Files:**
+- Modify: `scene/StarScene.ts`
+
+**Interfaces:**
+- Consumes: Task 5 的 `rankPlanets`、`assignOrbits`、`ringRadius`；Task 7 的 `proximity`、`timeScaleFor`、`spreadFor`、`orbitLineOpacityFor`、`iconOpacityFor`、`DILATION`。
+- 星球的轨道分配改为按名次：`setData` 时对每个星团的星球先 `rankPlanets`（`now` 取 `SceneData.now`），再 `assignOrbits`。
+- 每帧对每个星团：`p = proximity(镜头到星团中心的距离, 星团半径)`；`timeScale = timeScaleFor(p)`，若悬停的是这个星团（没有悬停到具体星球）则再乘 `hoverClusterTimeScale`；`spread = spreadFor(p)`；轨道线不透明度、图标不透明度取对应函数值。
+- 悬停锁定的星球：自己的速度倍率用指数平滑降到 0，时间常数 `hoverLockSeconds`；不再是悬停目标后恢复到所在星团的倍率。
+- `debugState()`：星团增加 `proximity`、`timeScale`；星球增加 `timeScale`。
+
+- [ ] **Step 1: 实现轨道按名次分配、每帧的时间膨胀、环展开、悬停锁定**，扩展 `debugState`。
+- [ ] **Step 2: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
+  - 全景时每个星团的 `proximity` 都 ≤ 0.3、`timeScale` ≥ 0.7；聚焦任意一个星团并等稳定后，它的 `proximity` > 0.99、`timeScale` ≤ 0.06。
+  - 把指针停在聚焦星团的一颗星球上 1 秒：它的 `timeScale` < 0.01，同星团其它星球的 `timeScale` 仍 ≤ 0.06；移开指针后恢复。
+  - 聚焦后最内环星球的 `orbitRadius` 约 3.7；全景时约 2.775。
+  - 同一星团里 `heat` 折算后最高的星球在最内环（取 `debugState().planets` 按 `clusterId` 分组，与 mock 数据的热度对照）。
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add frontend/src/components/galaxy
+git commit -m "星图阶段1：时间膨胀、环展开与悬停锁定"
+```
+
+---
+
+### Task 13: DOM 标注图层
+
+**Files:**
+- Create: `scene/LabelLayer.ts`
+- Modify: `scene/StarScene.ts`、`scene/assets.ts`（删除 `createLabelSprite`）、`frontend/src/components/galaxy/GalaxyView.vue`
+
+**Interfaces:**
+- Consumes: Task 7 的 `placeLabels`、`Obstacle`、`LABELS`。
+- Produces（`scene/LabelLayer.ts`）：
+  - `interface LabelItem { key: string; kind: 'cluster' | 'planet'; text: string; detail?: string; accent?: string }`（`key` 形如 `cluster:3`、`planet:12`；`detail` 是星团的星球数）
+  - `interface LabelFrame { key: string; x: number; y: number; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`
+  - `class LabelLayer`：`constructor(container: HTMLElement)`；`onHover: ((key: string | null) => void) | null`；`onClick: ((key: string) => void) | null`；`sync(items: LabelItem[])`（集合变化时增删节点）；`update(frames: LabelFrame[], obstacles: Obstacle[], viewport: { width: number; height: number }, dt: number)`；`dispose()`
+  - 每个节点带 `data-label="<key>"`；容器 `pointer-events: none`，节点 `pointer-events: auto`；不透明度向目标值按 `fadeRate` 过渡，为 0 时 `visibility: hidden`；位置用 `transform: translate3d`。文字单行，`max-width: LABELS.maxWidthPx`，超出显示省略号。
+- `StarScene` 新增：`labelItems(): LabelItem[]`（`setData` 之后有效）；`clusterSummary(categoryId: number): { name: string; planetCount: number; statusCounts: Array<{ status: ConnectionStatus; count: number }> } | null`；`update` 内部每帧计算标注帧（星球标注只在 `proximity > planetCandidateProximity` 时成为候选）并驱动图层。优先级：星团标注——悬停的 1000，否则取折算热度；星球标注——悬停的 1000，否则取折算热度。悬停的标注 `forced = true`；聚焦中的星团不再输出星团标注帧（由下面的标牌代替）。障碍圆：各星团核心的投影、屏幕半径大于 14 像素的星球。
+- `GalaxyView.vue`：
+  - 画布上方加一个 `<div ref="labelHost">`（`absolute inset-0 z-10 pointer-events-none`）交给 `LabelLayer`；标注的悬停等同悬停对应目标，点击等同单击对应目标。
+  - 聚焦标牌：`uiStore.focusedCategoryId` 非空时，在页眉下方左侧（`left-5 top-20`，不要压住居中的编辑模式提示条）显示一块标牌——星团主色的圆点、名称、星球数、各状态的数量（只列非零的，状态名称沿用现有的 `STATUS_TEXT`）。数据取自 `clusterSummary`，状态变化时跟着变。回到全景后消失。
+- 样式：Inter；星团标注 12–13px、星球标注 11–12px；字间距 0.08em；浅色文字加深色投影，保证压在亮的东西上也能读；星球标注在星球正下方，带一小段引线；高亮用 `var(--primary-400)`。
+
+- [ ] **Step 1: 实现 `LabelLayer`、`StarScene` 的标注帧输出、`GalaxyView.vue` 的挂载与事件转发**，删掉旧的贴图星团名。
+- [ ] **Step 2: 通过** — `npm test`、`npm run type-check`、`npm run build`。
+- [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
+  - 全景：`[data-label^="cluster:"]` 共 20 个，可见的不透明度 > 0.5；在控制台比较所有可见标注的 `getBoundingClientRect()`，两两不相交。
+  - 悬停一个星团：它的标注可见、带高亮样式、在最上层。
+  - 聚焦一个星团并等稳定：该星团的星球标注逐个出现，同时页眉下方左侧出现标牌，名称和星球数正确、不与编辑模式提示条重叠；回到全景后标牌消失。`?mock=small` 里那颗星球的名字在星球正下方（标注中心与 `debugState().planets[0].screen` 的 x 相差 < 2 像素）。
+  - **长名称**（Review Focus 5）：包含「仅用于开发预览的超长星球名称」的标注是单行、带省略号（`scrollWidth > clientWidth`），宽度不超过 220 像素。
+  - 点击一个星球标注：打开对应网站；点击一个星团标注：聚焦该星团。
+  - **改窗口大小**（Review Focus 4）：把视口从 1280×800 改到 800×1000 再改回，标注仍贴着各自的星球（偏差 < 2 像素），没有被裁掉或重叠到不可读。
+  - `?mock=empty`：没有任何标注节点，无异常。
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add frontend/src/components/galaxy
+git commit -m "星图阶段1：DOM 标注图层与聚焦标牌"
+```
+
+---
+
+### Task 14: 辉光、被照亮的星球、背景纵深、渲染暂停
+
+**Files:**
+- Create: `scene/effects.ts`、`scene/background.ts`
+- Modify: `scene/StarScene.ts`、`settings.ts`（加 `RENDER`）、`frontend/src/components/galaxy/GalaxyView.vue`
+
+**Interfaces:**
+- Produces（`settings.ts`）：`RENDER = { pixelRatioMax: 1.5, bloomStrength: 0.9, bloomRadius: 0.6, bloomThreshold: 0.55, ambientIntensity: 0.25, starLightIntensity: 2.2, atmosphereScale: 1.12, atmosphereOpacity: 0.35, haloScale: 2.4, haloOpacityScale: 0.4, dustCount: 400, dustRadius: 160 }`
+- Produces（`scene/effects.ts`）：`createPostProcessing(renderer, scene, camera, width, height)` 返回 `{ render(): void; setSize(width, height): void; dispose(): void }`——`EffectComposer` + `RenderPass` + `UnrealBloomPass`（半分辨率）+ `OutputPass`；`renderer.toneMapping = ACESFilmicToneMapping`。
+- Produces（`scene/background.ts`）：`createBackground(scene: THREE.Scene)` 返回 `{ update(time: number): void; dispose(): void }`——三层星空（半径约 400 / 900 / 1600，大小和不透明度逐层递减，各自以不同慢速绕 Y 轴旋转）、8 团远处的星云精灵（叠加混合，不透明度 0.06–0.12）、`dustCount` 个在半径 `dustRadius` 内缓慢漂移的尘埃点。
+- `StarScene` 的变化：
+  - 光照：原点的点光源（暖白，`starLightIntensity`，`decay = 0`，避免远近星团亮度悬殊）加 `ambientIntensity` 的环境光；星球朝向星图中心的一面亮。
+  - 每颗星球加一个大气边缘光：放大到 `atmosphereScale` 的背面网格，菲涅尔着色，颜色取状态色，不透明度 `atmosphereOpacity`。
+  - 现有光晕精灵缩小到 `haloScale` 倍、不透明度乘 `haloOpacityScale`；星团核心的大光晕降到 0.25。
+  - 航线微粒（设计文档 §5.1）：所有可见航线的微粒放在一个共享的 `THREE.Points` 里，每条航线 6 个，沿「主星 → 星团」方向移动，循环往复；速度和亮度随该星团的热度占比升高，没有热度的星团只有极暗的微粒。
+  - `renderPaused(paused: boolean)`；`resize` 同步后期处理；像素比上限 `pixelRatioMax`。
+  - `debugState()` 增加 `pixelRatio`、`frames`（已渲染帧数）、`frameMs`（上一帧渲染耗时）。
+- `GalaxyView.vue`：监听 `document` 的 `visibilitychange`，隐藏时 `scene.renderPaused(true)`，恢复时把 `lastTime` 重置为当前时间再 `renderPaused(false)`。
+
+- [ ] **Step 1: 实现 `effects.ts`、`background.ts` 以及 `StarScene` 的光照、大气、光晕、暂停、像素比**
+- [ ] **Step 2: 通过** — `npm test`、`npm run type-check`、`npm run build`。
+- [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
+  - 截图对比 Task 13 的截图：主星、星团核心、航线有辉光；星球有明暗面和边缘光；背景有视差星空、星云和尘埃。控制台无异常（着色器编译错误会出现在这里）。
+  - 航线：热度高的那几条航线上能看到朝星团方向移动的亮点；热度为零的航线几乎看不见亮点。
+  - 把浏览器像素比模拟为 3：`debugState().pixelRatio` 为 1.5，画面不模糊（Review Focus 4）。
+  - 在控制台把 `document.visibilityState` 改成 `hidden` 并派发 `visibilitychange`，等 1 秒：`frames` 不再增加；改回 `visible` 并再次派发：`frames` 恢复增加，镜头没有跳变。
+  - 记录 `frameMs` 的 60 帧平均值，写进最终汇报（无头浏览器可能用软件渲染，只记录不作门槛）。
+
+- [ ] **Step 4: Commit**
+
+```bash
+git add frontend/src/components/galaxy
+git commit -m "星图阶段1：辉光、被主星照亮的星球、航线微粒、背景纵深与渲染暂停"
+```
+
+---
+
+### Task 15: 阶段 1 收尾
+
+**Files:**
+- Modify: `README.md`（接口列表补 `POST /api/websites/{id}/visit - 上报一次访问，更新热度`）
+
+- [ ] **Step 1: 全量回归** — `cd frontend && npm test && npm run type-check && npm run build` 全部通过；`! grep -rl "仅用于开发预览" dist` 通过。
+- [ ] **Step 2: 设计文档 §7 的浏览器场景逐条走一遍**（`/dev/starmap`）：第 1、2、6、8 条，加上 Task 8–14 各自的检查项。第 3 条的热度迁移、第 4、5 条属于后续阶段，跳过并写明。
+- [ ] **Step 3: 真实数据联调** — 用 Task 2 Step 2 的环境变量和 `starmap_dev.sqlite3` 起后端，`npm run dev`，浏览器登录 `http://localhost:3000/login`（`starmap_test / starmap_test_pw`）。预期：真实数据（1 个分类、1 个网站）正常显示为星图；滚轮拉近后星球名出现；点击 GitHub 星球打开新标签页，`curl -s $BASE/websites/` 里它的热度比点击前大 1。
+- [ ] **Step 4: 清理** — 停掉后端和开发服务器，删除 `db_data/starmap_*.sqlite3*`。
+- [ ] **Step 5: Commit**
+
+```bash
+git add README.md frontend/src/components/galaxy
+git commit -m "星图阶段1：收尾与回归"
+```
+
+- [ ] **Step 6: 向用户汇报**，内容包括：已完成的内容；未验证或跳过的项；`frameMs` 的实测值；怎么试——`git switch feat/star-map` 后按平时的方式启动，或 `cd frontend && npm run dev` 打开 `/dev/starmap`；下一步是等用户试手感，再写阶段 2–5 的计划。

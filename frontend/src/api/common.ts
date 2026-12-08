@@ -8,13 +8,42 @@ interface QueuedRequest {
   reject: (reason?: any) => void
 }
 
-// 保存原始的 fetch，避免递归调用
-const originalFetch = window.fetch
+// 保存原始的 fetch（绑定 window，避免 Illegal invocation），避免递归调用
+const originalFetch = window.fetch.bind(window)
 
-// 正在刷新token的标志
-let isRefreshing = false
+/**
+ * 原始 fetch：用于探测第三方 URL 连通性等不应携带认证信息的请求。
+ * 注意：不要用它请求本站 /api/ 接口，否则不会附带 Authorization。
+ */
+export const rawFetch = originalFetch
+
+// 正在刷新 token 的 Promise（同一时刻只允许一次刷新，避免 refresh_token 被并发轮换）
+let refreshPromise: Promise<boolean> | null = null
 // 等待重试的请求队列
 let requestQueue: QueuedRequest[] = []
+
+// 判断是否为需要认证拦截的本站 API 请求
+const resolveUrl = (input: RequestInfo | URL): URL | null => {
+  try {
+    if (typeof input === 'string') return new URL(input, window.location.origin)
+    if (input instanceof URL) return input
+    return new URL(input.url, window.location.origin)
+  } catch {
+    return null
+  }
+}
+
+const isApiRequest = (input: RequestInfo | URL): boolean => {
+  const url = resolveUrl(input)
+  return !!url && url.origin === window.location.origin && url.pathname.startsWith('/api/')
+}
+
+// 认证相关接口自身返回 401 时不做刷新（避免密码错误触发刷新/登出）
+const isAuthEndpoint = (input: RequestInfo | URL): boolean => {
+  const url = resolveUrl(input)
+  if (!url) return false
+  return url.pathname.startsWith('/api/auth/login') || url.pathname.startsWith('/api/auth/refresh')
+}
 
 // 获取认证 header
 export const getAuthHeaders = (): Record<string, string> => {
@@ -96,10 +125,35 @@ const refreshToken = async (): Promise<boolean> => {
   }
 }
 
-window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+// 并发 401 时共享同一次刷新，避免多次刷新把 refresh_token 轮换掉导致被登出
+const refreshTokenOnce = (): Promise<boolean> => {
+  if (!refreshPromise) {
+    refreshPromise = refreshToken().finally(() => {
+      refreshPromise = null
+    })
+  }
+  return refreshPromise
+}
 
-  // 如果正在刷新token，将请求加入队列
-  if (isRefreshing) {
+// 清除认证信息并跳转登录
+const clearAuthAndRedirect = () => {
+  localStorage.removeItem('access_token')
+  localStorage.removeItem('refresh_token')
+
+  if (window.location.pathname !== '/login') {
+    window.location.href = '/login'
+  }
+}
+
+window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  // 非本站 API 请求（例如第三方 URL 连通性探测）直接放行：
+  // 不注入 Authorization，也不做 401 刷新/登出处理
+  if (!isApiRequest(input)) {
+    return originalFetch(input, init)
+  }
+
+  // 正在刷新token，将请求加入队列
+  if (refreshPromise) {
     return new Promise<Response>((resolve, reject) => {
       requestQueue.push({ input, init, resolve, reject })
     })
@@ -110,54 +164,39 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
 
     // 处理 401 未授权错误
     if (response.status === 401) {
+      // 登录/刷新接口自身的 401 直接返回
+      if (isAuthEndpoint(input)) {
+        return response
+      }
+
       const refreshTokenValue = localStorage.getItem('refresh_token')
 
       // 如果没有refresh token，直接跳转登录
       if (!refreshTokenValue) {
-        localStorage.removeItem('access_token')
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
-        }
+        clearAuthAndRedirect()
         return response
       }
 
-      // 开始刷新token
-      isRefreshing = true
-
+      // 开始刷新token（并发 401 共享同一次刷新）
       try {
-        const refreshed = await refreshToken()
+        const refreshed = await refreshTokenOnce()
 
         if (refreshed) {
           // 刷新成功，处理队列中的请求
-          isRefreshing = false
           processQueue(null)
 
           // 重新执行当前请求
           return await executeRequest(input, init)
         } else {
           // 刷新失败，清除认证信息并跳转登录
-          localStorage.removeItem('access_token')
-          localStorage.removeItem('refresh_token')
-          isRefreshing = false
+          clearAuthAndRedirect()
           processQueue(new Error('认证已过期'))
-
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login'
-          }
-
           return response
         }
       } catch (error) {
         // 刷新过程中出错
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('refresh_token')
-        isRefreshing = false
+        clearAuthAndRedirect()
         processQueue(error instanceof Error ? error : new Error('刷新token失败'))
-
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
-        }
-
         return response
       }
     }
@@ -190,4 +229,3 @@ export const handleApiError = (error: unknown): string => {
   }
   return '发生未知错误'
 }
-

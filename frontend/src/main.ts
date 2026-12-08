@@ -8,6 +8,9 @@ import { useAuthStore } from './stores/auth'
 import { useUIStore } from './stores/ui'
 import './style.css'
 
+// 统一使用深空主题，不再提供明暗切换
+document.documentElement.classList.add('dark')
+
 // 创建路由
 const router = createRouter({
   history: createWebHistory(),
@@ -44,7 +47,7 @@ const uiStore = useUIStore()
 uiStore.initUI()
 
 // 路由守卫
-router.beforeEach(async (to, from, next) => {
+router.beforeEach(async (to, _from, next) => {
   const requiresAuth = to.meta.requiresAuth
   const isAuthenticated = authStore.isAuthenticated
 
@@ -81,4 +84,3 @@ router.beforeEach(async (to, from, next) => {
 
 // 挂载应用
 app.mount('#app')
-

@@ -1,185 +1,63 @@
 <template>
-  <div class="w-full">
-    <!-- Add Category Button (Edit Mode) -->
-    <div v-if="uiStore.isEditMode" :class="[
-      uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate' 
-        ? 'mb-4' 
-        : 'mb-6'
-    ]">
-      <button
-        :class="[
-          'btn-primary flex items-center gap-2',
-          uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'px-3.5 py-2' 
-            : 'px-4 py-2.5'
-        ]"
-        @click="showAddCategoryDialog = true"
-      >
-        <span :class="[
-          'material-symbols-outlined',
-          uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'text-lg'
-            : 'text-xl'
-        ]">add</span>
-        <span :class="[
-          'font-medium',
-          uiStore.cardDisplayMode === 'mini' || uiStore.cardDisplayMode === 'aggregate'
-            ? 'text-sm'
-            : ''
-        ]">添加分类</span>
-      </button>
-    </div>
+  <div class="relative h-full w-full">
+    <!-- 星团视图 -->
+    <GalaxyView
+      @edit-website="handleEditWebsite"
+      @add-website="handleAddWebsite"
+      @edit-category="handleEditCategory"
+    />
 
-    <!-- Aggregate Mode: All websites grouped by category -->
-    <template v-if="uiStore.cardDisplayMode === 'aggregate'">
-      <div class="flex flex-wrap gap-2.5">
-        <template v-for="(categoryGroup, groupIndex) in aggregateCategoryGroups" :key="categoryGroup.categoryId">
-          <div :class="[
-            'bento-tray rounded-2xl p-2 inline-flex',
-            `cat-accent-${(groupIndex % 8) + 1}`
-          ]"
-          style="min-width: fit-content; max-width: 100%;"
-          >
-            <draggable
-              v-model="categoryGroup.websites"
-              :disabled="!uiStore.isEditMode"
-              item-key="id"
-              class="flex flex-wrap gap-2"
-              :animation="200"
-              group="websites"
-              @change="() => handleCategoryGroupUpdate(categoryGroup.categoryId, categoryGroup.websites)"
-            >
-              <template #item="{ element: website }">
-                <div class="flex-shrink-0" style="width: 80px;">
-                  <MiniWebsiteCard
-                    :website="website"
-                    :is-edit-mode="uiStore.isEditMode"
-                    :is-aggregate-mode="true"
-                    @edit="handleEditWebsite"
-                    @delete="handleDeleteWebsite"
-                  />
-                </div>
-              </template>
-              <template #footer>
-                <!-- Add Website Button (Edit Mode) -->
-                <div v-if="uiStore.isEditMode" class="flex-shrink-0" style="width: 80px;">
-                  <button
-                    class="group flex aspect-square flex-col items-center justify-center rounded-xl border-2 border-dashed border-stone-300/70 dark:border-zinc-700 hover:border-primary transition-all p-1.5 w-full"
-                    @click="() => handleAddWebsite(categoryGroup.categoryId)"
-                  >
-                    <span class="material-symbols-outlined text-2xl text-stone-400 dark:text-zinc-600 group-hover:text-primary">
-                      add
-                    </span>
-                  </button>
-                </div>
-              </template>
-            </draggable>
-          </div>
-        </template>
-      </div>
-    </template>
-
-    <!-- Normal Mode: Website Sections -->
-    <draggable
-      v-else
-      v-model="sortableCategories"
-      :disabled="!uiStore.isEditMode"
-      item-key="id"
-      :class="[
-        uiStore.cardDisplayMode === 'mini' ? 'space-y-4' : 'space-y-6'
-      ]"
-      :animation="200"
-      handle=".category-drag-handle"
-      @end="onCategoryDragEnd"
-    >
-      <template #item="{ element: category }">
-        <WebsiteSection
-          :category="category"
-          :websites="websitesByCategory[category.id] || []"
-          :is-draggable="uiStore.isEditMode"
-          @add-website="handleAddWebsite"
-          @edit-website="handleEditWebsite"
-          @update-websites="handleUpdateWebsites"
-        />
-      </template>
-    </draggable>
-
-    <!-- No Results -->
-    <div
-      v-if="searchQuery && hasNoResults"
-      class="flex flex-col items-center justify-center py-20"
-    >
-      <span class="material-symbols-outlined text-6xl text-stone-300 dark:text-zinc-700 mb-4">
-        search_off
-      </span>
-      <h3 class="text-xl font-semibold text-stone-600 dark:text-zinc-400 mb-2">
-        没有找到相关网站
-      </h3>
-      <p class="text-stone-500 dark:text-zinc-500">
-        换个关键词试试看
-      </p>
-    </div>
-
-    <!-- Add Category Dialog -->
+    <!-- 添加分类对话框 -->
     <Teleport to="body">
       <div
         v-if="showAddCategoryDialog"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+        @click.self="showAddCategoryDialog = false"
       >
-        <div class="bento-card max-w-md w-full p-6">
-          <h3 class="text-xl font-bold text-stone-900 dark:text-zinc-50 mb-4">
-            添加新分类
-          </h3>
+        <div class="w-full max-w-md rounded-3xl border border-white/10 bg-[#0d1322]/95 p-6 shadow-2xl">
+          <h3 class="mb-4 text-xl font-bold text-white">创建新星团</h3>
+
           <div class="space-y-4">
-            <!-- 分类名称 -->
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                分类名称 <span class="text-red-500">*</span>
+              <label class="mb-2 block text-sm font-medium text-slate-300">
+                分类名称 <span class="text-red-400">*</span>
               </label>
               <input
                 v-model="newCategory.name"
                 type="text"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="例如：生产力工具"
               />
             </div>
-            
-            <!-- 选择图标 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                选择图标（可选）
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">选择图标（可选）</label>
               <IconPicker v-model="newCategory.icon" />
-              <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                不选择时默认使用 bookmark 图标
-              </p>
             </div>
-            
-            <!-- 排序 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                排序（数字越大越靠前）
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">排序（数字越大越靠前）</label>
               <input
                 v-model.number="newCategory.sort_order"
                 type="number"
                 min="0"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="0"
               />
             </div>
           </div>
-          <div class="flex gap-3 mt-6">
+
+          <div class="mt-6 flex gap-3">
             <button
               type="button"
-              class="btn-secondary flex-1 px-4 py-2.5"
+              class="flex-1 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10"
               @click="showAddCategoryDialog = false"
             >
               取消
             </button>
             <button
               type="button"
-              class="btn-primary flex-1 px-4 py-2.5"
+              class="flex-1 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="!newCategory.name"
               @click="handleCreateCategory"
             >
@@ -190,82 +68,120 @@
       </div>
     </Teleport>
 
-    <!-- Add/Edit Website Dialog -->
+    <!-- 编辑分类对话框 -->
+    <Teleport to="body">
+      <div
+        v-if="showEditCategoryDialog"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+        @click.self="closeEditCategoryDialog"
+      >
+        <div class="w-full max-w-md rounded-3xl border border-white/10 bg-[#0d1322]/95 p-6 shadow-2xl">
+          <h3 class="mb-4 text-xl font-bold text-white">修改星团</h3>
+
+          <div class="space-y-4">
+            <div>
+              <label class="mb-2 block text-sm font-medium text-slate-300">
+                分类名称 <span class="text-red-400">*</span>
+              </label>
+              <input
+                v-model="categoryForm.name"
+                type="text"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="mb-2 block text-sm font-medium text-slate-300">图标</label>
+              <IconPicker v-model="categoryForm.icon" />
+            </div>
+          </div>
+
+          <div class="mt-6 flex gap-3">
+            <button
+              type="button"
+              class="flex-1 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10"
+              @click="closeEditCategoryDialog"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              class="flex-1 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="!categoryForm.name"
+              @click="handleSaveCategory"
+            >
+              保存
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- 添加 / 编辑网站对话框 -->
     <Teleport to="body">
       <div
         v-if="showWebsiteDialog"
-        class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+        class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+        @click.self="closeWebsiteDialog"
       >
-        <div class="bento-card max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
-          <h3 class="text-xl font-bold text-stone-900 dark:text-zinc-50 mb-4">
-            {{ editingWebsite ? '编辑网站' : '添加网站' }}
+        <div class="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl border border-white/10 bg-[#0d1322]/95 p-6 shadow-2xl">
+          <h3 class="mb-4 text-xl font-bold text-white">
+            {{ editingWebsite ? '编辑星球' : '添加星球' }}
           </h3>
+
           <div class="space-y-4">
-            <!-- 网站名称 -->
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                网站名称 <span class="text-red-500">*</span>
+              <label class="mb-2 block text-sm font-medium text-slate-300">
+                网站名称 <span class="text-red-400">*</span>
               </label>
               <input
                 v-model="websiteForm.name"
                 type="text"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="例如：Google"
               />
             </div>
-            
-            <!-- 主链接 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                网站地址 <span class="text-red-500">*</span>
+              <label class="mb-2 block text-sm font-medium text-slate-300">
+                网站地址 <span class="text-red-400">*</span>
               </label>
               <input
                 v-model="websiteForm.url"
                 type="url"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="https://example.com"
                 @blur="normalizeUrl('url')"
               />
             </div>
-            
-            <!-- 备用链接 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                备用链接（可选）
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">备用链接（可选）</label>
               <input
                 v-model="websiteForm.back_url"
                 type="url"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="https://backup.example.com"
                 @blur="normalizeUrl('back_url')"
               />
-              <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                当主链接无法访问时使用
-              </p>
+              <p class="mt-1 text-xs text-slate-500">主链接不可达时，星球会亮起蓝色光环</p>
             </div>
-            
-            <!-- 描述 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                描述（可选）
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">描述（可选）</label>
               <textarea
                 v-model="websiteForm.description"
                 rows="2"
-                class="form-input w-full rounded-lg border-slate-300 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white resize-none"
+                class="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="简短描述这个网站..."
               />
             </div>
-            
-            <!-- 选择分类 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                所属分类
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">所属星团</label>
               <select
                 v-model="currentCategoryId"
-                class="form-select w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-[#111a2e] px-3.5 py-2.5 text-sm text-white focus:border-primary-400 focus:outline-none"
               >
                 <option :value="0">不改动</option>
                 <option
@@ -277,32 +193,30 @@
                 </option>
               </select>
             </div>
-            
-            <!-- 排序 -->
+
             <div>
-              <label class="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-2">
-                排序（数字越大越靠前）
-              </label>
+              <label class="mb-2 block text-sm font-medium text-slate-300">排序（数字越大越靠前）</label>
               <input
                 v-model.number="websiteForm.sort_order"
                 type="number"
                 min="0"
-                class="form-input w-full rounded-xl border-stone-300 bg-white text-stone-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-50 focus:border-primary focus:ring-primary/40"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
                 placeholder="0"
               />
             </div>
           </div>
-          <div class="flex gap-3 mt-6">
+
+          <div class="mt-6 flex gap-3">
             <button
               type="button"
-              class="btn-secondary flex-1 px-4 py-2.5"
+              class="flex-1 rounded-xl border border-white/10 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10"
               @click="closeWebsiteDialog"
             >
               取消
             </button>
             <button
               type="button"
-              class="btn-primary flex-1 px-4 py-2.5"
+              class="flex-1 rounded-xl bg-primary-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-primary-500 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="!websiteForm.name || !websiteForm.url"
               @click="handleSaveWebsite"
             >
@@ -316,195 +230,81 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import draggable from 'vuedraggable'
-import { useWebsitesStore } from '@/stores/websites'
+import { onMounted, ref, watch } from 'vue'
+import { useWebsitesStore, type WebsiteCreateInput } from '@/stores/websites'
 import { useUIStore } from '@/stores/ui'
 import { useToastStore } from '@/stores/toast'
-import WebsiteSection from '@/components/website/WebsiteSection.vue'
-import MiniWebsiteCard from '@/components/website/MiniWebsiteCard.vue'
+import GalaxyView from '@/components/galaxy/GalaxyView.vue'
 import IconPicker from '@/components/common/IconPicker.vue'
-import type { Website, Category } from '@/types'
+import type { Category, Website } from '@/types'
 
 const websitesStore = useWebsitesStore()
 const uiStore = useUIStore()
 const toastStore = useToastStore()
 
-// 使用带搜索结果的分类列表，搜索时自动隐藏空分类
-const categories = computed(() => websitesStore.visibleCategoriesWithResults)
-const websitesByCategory = computed(() => websitesStore.websitesByCategory)
-const searchQuery = computed(() => websitesStore.searchQuery)
-
-const hasNoResults = computed(() => {
-  return Object.values(websitesByCategory.value).every(
-    websites => websites.length === 0
-  )
-})
-
-// 聚合模式：按分类分组网站
-interface CategoryGroup {
-  categoryId: number
-  websites: Website[]
-}
-
-const aggregateCategoryGroups = computed<CategoryGroup[]>(() => {
-  const groups: CategoryGroup[] = []
-  // 按分类顺序创建分组
-  categories.value.forEach(category => {
-    const websites = websitesByCategory.value[category.id] || []
-    if (websites.length > 0 || uiStore.isEditMode) {
-      groups.push({
-        categoryId: category.id,
-        websites: [...websites] // 创建副本以便拖拽时修改
-      })
-    }
-  })
-  return groups
-})
-
-// 拖拽排序相关
-const sortableCategories = computed({
-  get() {
-    return categories.value
-  },
-  set(value: Category[]) {
-    // 立即更新本地状态（乐观更新）
-    websitesStore.categories = value
-  }
-})
-
-// Category拖拽结束回调
-const onCategoryDragEnd = async () => {
-  // 批量更新所有分类的 sort_order
-  const updates: Promise<any>[] = []
-  
-  categories.value.forEach((category, index) => {
-    const newSortOrder = (categories.value.length - index) * 10
-    if (category.sort_order !== newSortOrder) {
-      updates.push(
-        websitesStore.updateCategory(category.id, { sort_order: newSortOrder })
-          .catch((error) => {
-            console.error(`Failed to update category ${category.id}:`, error)
-          })
-      )
-    }
-  })
-  
-  if (updates.length > 0) {
-    // 显示保存中提示
-    toastStore.info('正在保存...', undefined, 1000)
-    
-    try {
-      await Promise.all(updates)
-      toastStore.success('分类顺序已保存')
-    } catch (error) {
-      toastStore.error('部分分类更新失败，请刷新页面')
-      // 刷新数据以恢复正确状态
-      await websitesStore.fetchCategories()
-    }
-  }
-}
-
-// 聚合模式下更新单个分类的网站顺序
-const handleCategoryGroupUpdate = async (categoryId: number, websites: Website[]) => {
-  const updates: Promise<any>[] = []
-  
-  websites.forEach((website, index) => {
-    const newSortOrder = (websites.length - index) * 10
-    // 检查是否需要更新（顺序变化或分类变化）
-    const needsUpdate = website.sort_order !== newSortOrder || website.category_id !== categoryId
-    
-    if (needsUpdate) {
-      updates.push(
-        websitesStore.updateWebsite(website.id, {
-          sort_order: newSortOrder,
-          category_id: categoryId
-        }).catch((error) => {
-          console.error(`Failed to update website ${website.id}:`, error)
-        })
-      )
-    }
-  })
-  
-  if (updates.length > 0) {
-    toastStore.info('正在保存...', undefined, 1000)
-    try {
-      await Promise.all(updates)
-      toastStore.success('网站顺序已保存')
-      // 刷新数据以确保所有分类的网站列表都是最新的
-      await websitesStore.fetchWebsites()
-    } catch (error) {
-      toastStore.error('部分网站更新失败，请刷新页面')
-      await websitesStore.fetchWebsites()
-    }
-  }
-}
-
-// Website列表更新回调（来自WebsiteSection）
-const handleUpdateWebsites = async (categoryId: number, websites: Website[]) => {
-  // 立即更新本地状态（乐观更新）
-  const newWebsitesArray = [...websitesStore.websites]
-  const updates: Promise<any>[] = []
-  let hasChanges = false
-  
-  websites.forEach((website, index) => {
-    const newSortOrder = (websites.length - index) * 10
-    const needsUpdate = website.sort_order !== newSortOrder || website.category_id !== categoryId
-    
-    // 找到并立即更新网站
-    const websiteIndex = newWebsitesArray.findIndex(w => w.id === website.id)
-    if (websiteIndex !== -1) {
-      newWebsitesArray[websiteIndex] = {
-        ...newWebsitesArray[websiteIndex],
-        sort_order: newSortOrder,
-        category_id: categoryId
-      }
-      hasChanges = true
-      
-      // 如果真的有变化，准备发送请求
-      if (needsUpdate) {
-        updates.push(
-          websitesStore.updateWebsite(website.id, {
-            sort_order: newSortOrder,
-            category_id: categoryId
-          }).catch((error) => {
-            console.error(`Failed to update website ${website.id}:`, error)
-          })
-        )
-      }
-    }
-  })
-  
-  // 立即更新整个数组以触发响应式
-  if (hasChanges) {
-    websitesStore.websites = newWebsitesArray
-  }
-  
-  // 异步保存到后端
-  if (updates.length > 0) {
-    // 显示保存中提示
-    toastStore.info('正在保存...', undefined, 1000)
-    
-    try {
-      await Promise.all(updates)
-      toastStore.success('网站顺序已保存')
-    } catch (error) {
-      toastStore.error('部分网站更新失败，请刷新页面')
-      // 刷新数据以恢复正确状态
-      await websitesStore.fetchWebsites()
-    }
-  }
-}
-
-// 添加分类对话框
+// ============ 分类对话框 ============
 const showAddCategoryDialog = ref(false)
-const newCategory = ref({
-  name: '',
-  icon: 'bookmark',
-  sort_order: 0
-})
+const newCategory = ref({ name: '', icon: 'bookmark', sort_order: 0 })
 
-// 添加/编辑网站对话框
+const showEditCategoryDialog = ref(false)
+const editingCategory = ref<Category | null>(null)
+const categoryForm = ref({ name: '', icon: 'bookmark' })
+
+// 侧边栏触发「添加分类」
+watch(
+  () => uiStore.addCategoryRequest,
+  () => {
+    newCategory.value = { name: '', icon: 'bookmark', sort_order: 0 }
+    showAddCategoryDialog.value = true
+  }
+)
+
+const handleCreateCategory = async () => {
+  if (!newCategory.value.name) return
+
+  try {
+    await websitesStore.addCategory({
+      name: newCategory.value.name,
+      icon: newCategory.value.icon || 'bookmark',
+      sort_order: newCategory.value.sort_order || 0
+    })
+
+    newCategory.value = { name: '', icon: 'bookmark', sort_order: 0 }
+    showAddCategoryDialog.value = false
+    toastStore.success('星团创建成功')
+  } catch (error) {
+    console.error('Failed to create category:', error)
+    toastStore.error('创建分类失败', (error as Error).message)
+  }
+}
+
+const handleEditCategory = (category: Category) => {
+  editingCategory.value = category
+  categoryForm.value = { name: category.name, icon: category.icon || 'bookmark' }
+  showEditCategoryDialog.value = true
+}
+
+const closeEditCategoryDialog = () => {
+  showEditCategoryDialog.value = false
+  editingCategory.value = null
+}
+
+const handleSaveCategory = async () => {
+  if (!editingCategory.value || !categoryForm.value.name) return
+
+  try {
+    await websitesStore.updateCategory(editingCategory.value.id, {
+      name: categoryForm.value.name,
+      icon: categoryForm.value.icon || 'bookmark'
+    })
+    closeEditCategoryDialog()
+    toastStore.success('星团已更新')
+  } catch (error) {
+    toastStore.error('更新分类失败', (error as Error).message)
+  }
+}
+
+// ============ 网站对话框 ============
 const showWebsiteDialog = ref(false)
 const editingWebsite = ref<Website | null>(null)
 const currentCategoryId = ref<number>(0)
@@ -517,39 +317,16 @@ const websiteForm = ref({
   sort_order: 0
 })
 
-// 创建分类
-const handleCreateCategory = async () => {
-  if (!newCategory.value.name) return
-
-  try {
-    await websitesStore.addCategory({
-      name: newCategory.value.name,
-      icon: newCategory.value.icon || 'bookmark', // 默认使用 bookmark 图标
-      sort_order: newCategory.value.sort_order || 0
-    })
-
-    // 重置表单
-    newCategory.value = { name: '', icon: 'bookmark', sort_order: 0 }
-    showAddCategoryDialog.value = false
-    toastStore.success('分类创建成功')
-  } catch (error) {
-    console.error('Failed to create category:', error)
-    toastStore.error('创建分类失败', (error as Error).message)
-  }
-}
-
 // 自动补全 URL 协议
 const normalizeUrl = (field: 'url' | 'back_url') => {
   const value = websiteForm.value[field]
   if (!value) return
-  
-  // 如果不是以 http:// 或 https:// 开头，自动添加 https://
+
   if (!/^https?:\/\//i.test(value)) {
     websiteForm.value[field] = `https://${value}`
   }
 }
 
-// 打开添加网站对话框
 const handleAddWebsite = (categoryId: number) => {
   currentCategoryId.value = categoryId
   editingWebsite.value = null
@@ -564,8 +341,6 @@ const handleAddWebsite = (categoryId: number) => {
   showWebsiteDialog.value = true
 }
 
-
-// 打开编辑网站对话框
 const handleEditWebsite = (website: Website) => {
   editingWebsite.value = website
   currentCategoryId.value = website.category_id || 0
@@ -580,70 +355,48 @@ const handleEditWebsite = (website: Website) => {
   showWebsiteDialog.value = true
 }
 
-// 删除网站
-const handleDeleteWebsite = async (websiteId: number) => {
-  const confirmed = await toastStore.confirm({
-    title: '删除网站',
-    message: '确定要删除这个网站吗？',
-    confirmText: '删除',
-    cancelText: '取消',
-    type: 'error'
-  })
-  
-  if (confirmed) {
-    try {
-      await websitesStore.deleteWebsite(websiteId)
-      toastStore.success('网站删除成功')
-    } catch (error) {
-      toastStore.error('删除网站失败', (error as Error).message)
-    }
-  }
-}
-
-// 保存网站
 const handleSaveWebsite = async () => {
   if (!websiteForm.value.name || !websiteForm.value.url) return
 
-  // 确保 URL 有协议
   normalizeUrl('url')
   if (websiteForm.value.back_url) {
     normalizeUrl('back_url')
   }
 
+  const isEditing = !!editingWebsite.value
+
+  // 组装提交数据
+  const payload: WebsiteCreateInput = {
+    name: websiteForm.value.name,
+    url: websiteForm.value.url,
+    // 空值用 null 提交（后端 exclude_unset 会识别为"清空该字段"），不能用 undefined
+    back_url: websiteForm.value.back_url || null,
+    description: websiteForm.value.description || null,
+    icon: websiteForm.value.icon || undefined,
+    sort_order: websiteForm.value.sort_order || 0
+  }
+
+  // 分类选择「不改动」(0) 时不提交 category_id：
+  // 否则后端会按 id=0 查分类并返回 404「未发现分类」，导致保存失败
+  if (currentCategoryId.value > 0) {
+    payload.category_id = currentCategoryId.value
+  }
+
   try {
     if (editingWebsite.value) {
-      // 更新现有网站
-      await websitesStore.updateWebsite(editingWebsite.value.id, {
-        name: websiteForm.value.name,
-        url: websiteForm.value.url,
-        back_url: websiteForm.value.back_url || undefined,
-        description: websiteForm.value.description || undefined,
-        icon: websiteForm.value.icon || undefined,
-        category_id: currentCategoryId.value,
-        sort_order: websiteForm.value.sort_order || 0
-      })
+      await websitesStore.updateWebsite(editingWebsite.value.id, payload)
     } else {
-      // 添加新网站
-      await websitesStore.addWebsite({
-        name: websiteForm.value.name,
-        url: websiteForm.value.url,
-        back_url: websiteForm.value.back_url || undefined,
-        description: websiteForm.value.description || undefined,
-        icon: websiteForm.value.icon || undefined,
-        category_id: currentCategoryId.value,
-        sort_order: websiteForm.value.sort_order || 0
-      })
+      await websitesStore.addWebsite(payload)
     }
 
     closeWebsiteDialog()
-    toastStore.success(editingWebsite.value ? '网站更新成功' : '网站添加成功')
+    toastStore.success(isEditing ? '星球已更新' : '星球添加成功')
   } catch (error) {
     console.error('Failed to save website:', error)
     toastStore.error('保存网站失败', (error as Error).message)
   }
 }
 
-// 关闭网站对话框
 const closeWebsiteDialog = () => {
   showWebsiteDialog.value = false
   editingWebsite.value = null
@@ -661,4 +414,3 @@ onMounted(async () => {
   await websitesStore.initData()
 })
 </script>
-

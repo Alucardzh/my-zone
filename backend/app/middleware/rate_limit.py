@@ -7,9 +7,9 @@ import time
 import asyncio
 from typing import Dict, Optional, Tuple
 from collections import defaultdict, deque
-from fastapi import Request, HTTPException, status
+from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 from app.logging import setup_logging, INFO
 
 
@@ -152,10 +152,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 retry_after,
             )
 
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error": "请求过于频繁，请稍后再试",
+            # 注意：中间件层抛 HTTPException 不会被 FastAPI 异常处理器接管，
+            # 客户端只会收到 500，因此这里直接返回 429 JSON 响应
+            return JSONResponse(
+                status_code=429,
+                content={
+                    "detail": "请求过于频繁，请稍后再试",
+                    "error": "rate_limit_exceeded",
                     "retry_after": retry_after,
                     "limit": limit,
                     "window": window,
@@ -195,10 +198,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return "unknown"
 
     def _is_login_path(self, path: str) -> bool:
-        """判断是否为登录相关路径"""
-        login_paths = [
+        """判断是否为登录相关路径
+
+        路由统一挂载在 /api 前缀下（main.py: include_router(prefix="/api")），
+        因此必须同时匹配 /api/auth/login，否则登录请求会落进 default 限流桶。
+        """
+        login_paths = (
+            "/api/auth/login",
             "/auth/login",
-        ]
+        )
         return any(path.startswith(p) for p in login_paths)
 
 

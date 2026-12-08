@@ -105,20 +105,6 @@
             </button>
           </form>
 
-          <!-- Theme Toggle -->
-          <div class="mt-8 pt-6 border-t border-stone-200/80 dark:border-zinc-800">
-            <div class="flex justify-center">
-              <button
-                class="btn-secondary flex items-center gap-2.5 px-5 py-2.5 rounded-full text-sm font-medium touch-target"
-                @click="themeStore.toggleTheme()"
-              >
-                <span class="material-symbols-outlined text-lg">
-                  {{ themeStore.themeMode === 'light' ? 'light_mode' : themeStore.themeMode === 'dark' ? 'dark_mode' : 'auto_mode' }}
-                </span>
-                <span>{{ themeStore.themeMode === 'light' ? '浅色模式' : themeStore.themeMode === 'dark' ? '深色模式' : '自动模式' }}</span>
-              </button>
-            </div>
-          </div>
         </div>
 
         <!-- Footer -->
@@ -136,11 +122,9 @@
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { useThemeStore } from '@/stores/theme'
 
 const router = useRouter()
 const authStore = useAuthStore()
-const themeStore = useThemeStore()
 
 const showPassword = ref(false)
 const validationError = ref<string | null>(null)
@@ -184,8 +168,6 @@ const handleSubmit = async () => {
 }
 
 onMounted(() => {
-  themeStore.initTheme()
-
   if (authStore.isAuthenticated) {
     router.push('/')
   }

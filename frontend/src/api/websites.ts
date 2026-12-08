@@ -15,8 +15,8 @@ export interface WebsiteResponse {
 export interface WebsiteCreatePayload {
   name: string
   url: string
-  back_url?: string
-  description?: string
+  back_url?: string | null
+  description?: string | null
   category_id?: number
   sort_order?: number
   icon?: string
@@ -25,8 +25,8 @@ export interface WebsiteCreatePayload {
 export interface WebsiteUpdatePayload {
   name?: string
   url?: string
-  back_url?: string
-  description?: string
+  back_url?: string | null
+  description?: string | null
   category_id?: number
   sort_order?: number
   icon?: string

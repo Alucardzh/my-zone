@@ -28,7 +28,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: 192.168.3.10:5000/mynavi-api:latest
+    image: docker.sihanfu.cn:15999/mynavi-api:latest
     container_name: mynavi-api
     restart: always
     env_file:

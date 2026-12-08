@@ -1,7 +1,7 @@
 // 网站数据管理
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
-import type { Website, Category } from '@/types'
+import type { Website, Category, WebsiteConnectionStatus } from '@/types'
 import { ConnectionStatus } from '@/types'
 import { 
   getCategoriesApi, 
@@ -15,7 +15,19 @@ import {
   updateWebsiteApi,
   deleteWebsiteApi
 } from '@/api/websites'
-import { handleApiError } from '@/api/common'
+import { handleApiError, rawFetch } from '@/api/common'
+
+// 表单/拖拽提交用的网站数据：back_url、description 允许 null，表示"清空该字段"
+export type WebsiteFormInput = Partial<Omit<Website, 'id' | 'back_url' | 'description'>> & {
+  back_url?: string | null
+  description?: string | null
+}
+
+// 新建网站时 name、url 必填
+export type WebsiteCreateInput = WebsiteFormInput & {
+  name: string
+  url: string
+}
 
 export const useWebsitesStore = defineStore('websites', () => {
   const websites = ref<Website[]>([])
@@ -25,6 +37,12 @@ export const useWebsitesStore = defineStore('websites', () => {
   const searchQuery = ref('')
   const isLoading = ref(false)
   const error = ref<string | null>(null)
+
+  // 连接检测状态（仅手动触发）
+  const isCheckingConnections = ref(false)
+  const checkProgress = ref({ done: 0, total: 0 })
+  // 手动检测时的并发数
+  const CHECK_CONCURRENCY = 5
 
   // 获取过滤后的网站列表
   const filteredWebsites = computed(() => {
@@ -178,7 +196,7 @@ export const useWebsitesStore = defineStore('websites', () => {
   }
 
   // 添加网站
-  const addWebsite = async (website: Omit<Website, 'id'>) => {
+  const addWebsite = async (website: WebsiteCreateInput) => {
     isLoading.value = true
     error.value = null
     
@@ -203,7 +221,7 @@ export const useWebsitesStore = defineStore('websites', () => {
   }
 
   // 更新网站
-  const updateWebsite = async (websiteId: number, updates: Partial<Website>) => {
+  const updateWebsite = async (websiteId: number, updates: WebsiteFormInput) => {
     // 不显示全局loading，使用乐观更新
     error.value = null
     
@@ -220,8 +238,17 @@ export const useWebsitesStore = defineStore('websites', () => {
       
       const index = websites.value.findIndex(site => site.id === websiteId)
       if (index !== -1) {
+        const previous = websites.value[index]
+        // 链接发生变化时，旧的连接状态已失效，重置为未测试（等待手动重新检测）
+        const linkChanged =
+          (updates.url !== undefined && updates.url !== previous.url) ||
+          (updates.back_url !== undefined && (updates.back_url || null) !== (previous.back_url || null))
+
         // 合并服务器返回的数据
-        websites.value[index] = { ...websites.value[index], ...updatedWebsite }
+        websites.value[index] = { ...previous, ...updatedWebsite }
+        if (linkChanged) {
+          websites.value[index].connectionStatus = undefined
+        }
       }
       return updatedWebsite
     } catch (err) {
@@ -278,88 +305,120 @@ export const useWebsitesStore = defineStore('websites', () => {
     }
   }
 
-  // 检测单 URL 的连接状 
+  // 检测单 URL 的连接状态（使用原始 fetch，不携带认证信息）
   const checkUrlConnection = async (url: string, timeout = 3000): Promise<boolean> => {
     const controller = new AbortController()
     const timeoutId = setTimeout(() => controller.abort(), timeout)
-    
+
     try {
-      // 使用 HEAD 请求检测（更快 
-      await fetch(url, {
+      // 使用 HEAD 请求检测（更快）
+      // 必须走 rawFetch：探测的是第三方站点，不能注入 Authorization，也不能触发 401 刷新/登出
+      await rawFetch(url, {
         method: 'HEAD',
         mode: 'no-cors', // 避免 CORS 问题
         signal: controller.signal,
         cache: 'no-cache'
       })
-      clearTimeout(timeoutId)
       return true // no-cors 模式下只要不抛错就算成功
     } catch (err) {
-      clearTimeout(timeoutId)
       return false
+    } finally {
+      clearTimeout(timeoutId)
     }
   }
 
-  // 检测网站连接状 
-  const checkWebsiteConnection = async (website: Website) => {
-    const websiteIndex = websites.value.findIndex(w => w.id === website.id)
-    if (websiteIndex === -1) return
+  // 写入连接状态（每次 await 之后重新定位，避免检测期间数据被刷新/删除）
+  const patchConnectionStatus = (websiteId: number, patch: Partial<WebsiteConnectionStatus>) => {
+    const index = websites.value.findIndex(w => w.id === websiteId)
+    if (index === -1) return
 
-    // 初始化状 
-    if (!websites.value[websiteIndex].connectionStatus) {
-      websites.value[websiteIndex].connectionStatus = {
-        websiteId: website.id,
-        urlStatus: ConnectionStatus.CHECKING,
+    const target = websites.value[index]
+    if (!target.connectionStatus) {
+      target.connectionStatus = {
+        websiteId,
+        urlStatus: ConnectionStatus.UNTESTED,
         backUrlStatus: ConnectionStatus.UNTESTED,
         preferredUrl: null
       }
     }
 
-    const status = websites.value[websiteIndex].connectionStatus!
+    Object.assign(target.connectionStatus, patch)
+  }
+
+  // 检测网站连接状态
+  const checkWebsiteConnection = async (website: Website) => {
+    if (!websites.value.some(w => w.id === website.id)) return
+
+    // 初始化状态
+    patchConnectionStatus(website.id, { urlStatus: ConnectionStatus.CHECKING })
 
     // 检测主 URL
-    status.urlStatus = ConnectionStatus.CHECKING
     const urlAvailable = await checkUrlConnection(website.url)
 
     // 如果URL 不可用且有备URL，检测备URL
     if (!urlAvailable && website.back_url) {
-      status.backUrlStatus = ConnectionStatus.CHECKING
+      patchConnectionStatus(website.id, { backUrlStatus: ConnectionStatus.CHECKING })
       const backUrlAvailable = await checkUrlConnection(website.back_url)
-      
+
       if (backUrlAvailable) {
         // 主URL不可用，备用URL可用 蓝灯
-        status.urlStatus = ConnectionStatus.BACKUP_AVAILABLE
-        status.backUrlStatus = ConnectionStatus.AVAILABLE
-        status.preferredUrl = 'back_url'
+        patchConnectionStatus(website.id, {
+          urlStatus: ConnectionStatus.BACKUP_AVAILABLE,
+          backUrlStatus: ConnectionStatus.AVAILABLE,
+          preferredUrl: 'back_url',
+          lastChecked: new Date()
+        })
       } else {
         // 都不可用  红灯
-        status.urlStatus = ConnectionStatus.UNAVAILABLE
-        status.backUrlStatus = ConnectionStatus.UNAVAILABLE
-        status.preferredUrl = 'url'
+        patchConnectionStatus(website.id, {
+          urlStatus: ConnectionStatus.UNAVAILABLE,
+          backUrlStatus: ConnectionStatus.UNAVAILABLE,
+          preferredUrl: 'url',
+          lastChecked: new Date()
+        })
       }
     } else {
       // 主URL可用  绿灯
-      status.urlStatus = urlAvailable ? ConnectionStatus.AVAILABLE : ConnectionStatus.UNAVAILABLE
-      status.preferredUrl = 'url'
-      if (website.back_url) {
-        status.backUrlStatus = ConnectionStatus.UNTESTED
-      }
+      patchConnectionStatus(website.id, {
+        urlStatus: urlAvailable ? ConnectionStatus.AVAILABLE : ConnectionStatus.UNAVAILABLE,
+        backUrlStatus: ConnectionStatus.UNTESTED,
+        preferredUrl: 'url',
+        lastChecked: new Date()
+      })
     }
-
-    status.lastChecked = new Date()
   }
 
-  // 批量检测所有网站（按排序顺序）
+  // 批量检测所有网站（手动触发，按排序顺序，限制并发）
   const checkAllWebsitesConnection = async () => {
-    //  sort_order 排序
-    const sortedWebsites = [...websites.value].sort((a, b) => {
+    if (isCheckingConnections.value) return
+
+    //  按 sort_order 排序
+    const targets = [...websites.value].sort((a, b) => {
       return (b.sort_order || 0) - (a.sort_order || 0)
     })
 
-    // 依次检测（避免并发过多）
-    for (const website of sortedWebsites) {
-      await checkWebsiteConnection(website)
-      // 小延迟避免请求过 
-      await new Promise(resolve => setTimeout(resolve, 100))
+    if (targets.length === 0) return
+
+    isCheckingConnections.value = true
+    checkProgress.value = { done: 0, total: targets.length }
+
+    try {
+      let cursor = 0
+      const worker = async () => {
+        while (cursor < targets.length) {
+          const website = targets[cursor++]
+          await checkWebsiteConnection(website)
+          checkProgress.value = {
+            done: checkProgress.value.done + 1,
+            total: targets.length
+          }
+        }
+      }
+
+      const workerCount = Math.min(CHECK_CONCURRENCY, targets.length)
+      await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    } finally {
+      isCheckingConnections.value = false
     }
   }
 
@@ -381,38 +440,15 @@ export const useWebsitesStore = defineStore('websites', () => {
   }
 
   // 初始化数据（加载分类和网站）
+  // 注意：连接状态不再自动检测，需要用户手动触发 checkAllWebsitesConnection()
   const initData = async () => {
-    // 先加载可见性设 
+    // 先加载可见性设置
     loadCategoryVisibility()
-    
+
     await Promise.all([
       fetchCategories(),
       fetchWebsites()
     ])
-
-    // 等待页面完全加载后再开始检测连接状态
-    const startConnectionCheck = () => {
-      // 使用 requestIdleCallback 在浏览器空闲时执行，如果浏览器不支持则使用 setTimeout
-      if ('requestIdleCallback' in window) {
-        requestIdleCallback(() => {
-          checkAllWebsitesConnection()
-        }, { timeout: 2000 })
-      } else {
-        // 降级方案：延迟执行，确保页面渲染完成
-        setTimeout(() => {
-          checkAllWebsitesConnection()
-        }, 1000)
-      }
-    }
-
-    // 检查页面是否已经完全加载
-    if (document.readyState === 'complete') {
-      // 页面已完全加载，直接延迟执行
-      startConnectionCheck()
-    } else {
-      // 等待页面完全加载
-      window.addEventListener('load', startConnectionCheck, { once: true })
-    }
   }
 
   return {
@@ -438,6 +474,8 @@ export const useWebsitesStore = defineStore('websites', () => {
     fetchCategories,
     fetchWebsites,
     initData,
+    isCheckingConnections,
+    checkProgress,
     checkWebsiteConnection,
     checkAllWebsitesConnection,
     getPreferredUrl
