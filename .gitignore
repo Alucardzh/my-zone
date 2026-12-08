@@ -316,7 +316,6 @@ tmp/
 uploads/
 
 ollama/
-depends/pgdata/
 backend/icons/*.ico
 # uv.lock 必须入库：Docker 构建依赖它锁定依赖版本（否则会重新解析拉到不兼容的新版本）
 db_data/

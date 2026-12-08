@@ -7,7 +7,7 @@
 ## 🚀 项目特性
 
 - **现代化界面**：基于 Vue 3 + TypeScript + Tailwind CSS 构建的响应式界面
-- **多数据库支持**：支持 PostgreSQL 和 SQLite 数据库
+- **SQLite 存储**：使用 SQLite 数据库，无需额外数据库服务
 - **Docker 部署**：完整的 Docker 容器化部署方案
 - **搜索集成**：可选的 SearXNG 搜索引擎集成
 - **图标管理**：支持自定义网站图标
@@ -20,7 +20,7 @@
 ### 后端技术栈
 
 - **框架**：FastAPI (Python 3.11+)
-- **数据库**：PostgreSQL 16 / SQLite 3
+- **数据库**：SQLite 3
 - **ORM**：Tortoise ORM
 - **认证**：JWT (JSON Web Tokens)
 - **异步支持**：asyncio + uvicorn
@@ -38,7 +38,7 @@
 ### 基础设施
 
 - **Web 服务器**：Nginx
-- **数据库**：Sqlite3 / PostgreSQL 16 (可2选1)
+- **数据库**：SQLite 3
 - **搜索引擎**：SearXNG (可选)
 - **容器编排**：Docker Compose
 
@@ -63,8 +63,7 @@ MyNavi/
 │   └── dist/               # 构建输出
 ├── depends/                # 依赖服务配置
 │   ├── nginx/              # Nginx 配置
-│   ├── searxng/            # SearXNG 配置
-│   └── pgdata/             # PostgreSQL 数据
+│   └── searxng/            # SearXNG 配置
 ├── docker-compose.yml      # Docker 编排配置
 ├── DockerfileBackend       # 后端 Docker 镜像
 ├── DockerfileFrontend      # 前端 Docker 镜像
@@ -97,22 +96,16 @@ cp env.template .env
 
 #### 方式一：Docker Compose 部署（推荐）
 
-**使用 SQLite 数据库（简单部署）：**
+**启动服务：**
 
 ```bash
 docker-compose up -d
 ```
 
-**使用 PostgreSQL 数据库：**
-
-```bash
-docker-compose --profile postgres up -d
-```
-
 **启用搜索引擎功能：**
 
 ```bash
-docker-compose --profile postgres --profile searxng up -d
+docker-compose --profile searxng up -d
 ```
 
 #### 方式二：本地开发
@@ -146,11 +139,9 @@ npm run dev
 主要配置项：
 
 ```bash
-# 数据库配置
-DB_TYPE=postgres                    # 数据库类型：postgres 或 sqlite
-POSTGRES_DB=my_navi                 # PostgreSQL 数据库名
-POSTGRES_USER=its_me                # PostgreSQL 用户名
-POSTGRES_PASSWORD=itsmynavidb       # PostgreSQL 密码
+# 数据库配置（SQLite）
+POSTGRES_SQLITE_DB_PATH=/app/db_data/my_navi.sqlite3  # SQLite 数据库文件路径（容器内路径；对应宿主机的 backend/db_data/）
+# 说明：环境变量名里的 POSTGRES_ 前缀是为兼容保留的
 
 # 应用配置
 SECRET_KEY=your-secret-key          # JWT 密钥
@@ -165,17 +156,13 @@ WEB_PORT=80                         # Web 服务端口
 SEARXNG_BIND_PORT=8080              # 搜索引擎端口
 ```
 
-### 数据库选择
+### 数据库
 
-**SQLite（自用推荐）：**
+项目仅使用 SQLite 数据库：
 
 - 无需额外配置
 - 数据文件存储在 `backend/db_data/` 目录
 - 适合个人使用足够
-
-**PostgreSQL：**
-
-- 需要启动 PostgreSQL 服务
 
 ## 🔧 开发指南
 
@@ -249,7 +236,6 @@ npm run build
 
 - **api**：后端 API 服务
 - **web**：前端 Web 服务（Nginx）
-- **db**：PostgreSQL 数据库（可选）
 - **searxng**：搜索引擎（可选）
 
 ## 🔍 搜索引擎集成
@@ -282,6 +268,10 @@ proxies:
 ```
 
 ## 📝 更新日志
+
+### 未发布
+- ✅ 数据库仅支持 SQLite，移除 PostgreSQL 部署方式与独立的 PostgreSQL 编排文件
+- ⚠️ 迁移说明：之前用 PostgreSQL 的部署，升级前先用「导出收藏」导出数据，再在 SQLite 环境里「导入收藏」；旧数据不会被删除，只是不再被读取。
 
 ### v1.0.0
 - ✅ 基础网站导航功能

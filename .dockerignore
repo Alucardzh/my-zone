@@ -60,7 +60,6 @@ backend/icons/*
 !backend/icons/default.webp
 
 # 数据库
-depends/pgdata/
 *.db
 *.sqlite
 
