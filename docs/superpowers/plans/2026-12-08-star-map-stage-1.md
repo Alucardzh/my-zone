@@ -489,9 +489,9 @@ git commit -m "星图阶段1：确定性哈希、星团方向与星图布局"
   - `LABELS = { planetCandidateProximity: 0.3, padding: 4, fadeRate: 8, maxWidthPx: 220 }`
 - Produces:
   - `dilation.ts`：`smoothstep(edge0, edge1, x)`、`proximity(cameraDistance, clusterRadius)`（`1 − smoothstep(3, 12, 距离 ÷ 半径)`）、`timeScaleFor(p)`（`1 → 0.04` 线性）、`spreadFor(p)`（`0.75 → 1`）、`orbitLineOpacityFor(p)`（`0 → 0.22`）、`iconOpacityFor(p)`（`0.5 → 1`）
-  - `spherical.ts`：`interface Spherical { azimuth: number; polar: number }`（极角从 +Y 量起；镜头位置 = 目标点 + 距离 × `(sin p·cos a, cos p, sin p·sin a)`）、`sphericalFromDirection(dir: Vec3): Spherical`、`directionFromSpherical(s: Spherical): Vec3`、`shortestAngleDelta(from, to)`（落在 `(−π, π]`）、`clampPolar(polar)`（限制到 `CAMERA.polarMinDeg`–`polarMaxDeg`）
-  - `picking.ts`：`interface ScreenPoint { x: number; y: number; depth: number }`、`interface PlanetScreen extends ScreenPoint { id: number; radius: number }`、`interface ClusterScreen extends ScreenPoint { id: number; radius: number }`、`type Pick = { kind: 'planet'; id: number } | { kind: 'cluster'; id: number } | null`、`pickAt(px, py, planets: PlanetScreen[], clusters: ClusterScreen[]): Pick`、`interface PressedTarget { pick: Pick; object: { x: number; y: number } }`、`resolveClick(pressed: PressedTarget | null, pointerUp: { x: number; y: number }, objectNow: { x: number; y: number } | null, thresholdPx = PICKING.dragThresholdPx): Pick | null`
-  - `labelLayout.ts`：`interface LabelCandidate { key; x; y; width; height; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`、`interface Obstacle { x: number; y: number; radius: number }`、`interface LabelPlacement { key: string; visible: boolean }`、`placeLabels(candidates: LabelCandidate[], obstacles: Obstacle[], viewport: { width: number; height: number }, padding = LABELS.padding): LabelPlacement[]`（输出顺序即放置顺序：`forced` 最先，其余按 `priority` 降序、同分保持输入顺序；`x, y` 是标注矩形的**中心**，矩形为 `[x − width/2, x + width/2] × [y − height/2, y + height/2]`）
+  - `spherical.ts`：`interface Spherical { azimuth: number; polar: number }`（极角从 +Y 量起；镜头位置 = 目标点 + 距离 × `(sin p·cos a, cos p, sin p·sin a)`）、`sphericalFromDirection(dir: Vec3): Spherical`、`directionFromSpherical(s: Spherical): Vec3`、`shortestAngleDelta(from, to)`（落在 `(−π, π]`；用 `atan2(sin(to − from), cos(to − from))`——取模的写法在恰好相差 π 时会得到 −π）、`clampPolar(polar)`（限制到 `CAMERA.polarMinDeg`–`polarMaxDeg`）
+  - `picking.ts`：`interface ScreenPoint { x: number; y: number; depth: number }`、`interface PlanetScreen extends ScreenPoint { id: number; radius: number }`、`interface ClusterScreen extends ScreenPoint { id: number; radius: number }`、`type Pick = { kind: 'planet'; id: number } | { kind: 'cluster'; id: number } | null`、`pickAt(px, py, planets: PlanetScreen[], clusters: ClusterScreen[]): Pick`、`interface PressedTarget { pick: Pick; pointer: { x: number; y: number }; object: { x: number; y: number } }`（`pointer` 是按下时指针的屏幕坐标，`object` 是该目标在按下时的屏幕坐标）、`resolveClick(pressed: PressedTarget | null, pointerUp: { x: number; y: number }, objectNow: { x: number; y: number } | null, thresholdPx = PICKING.dragThresholdPx): Pick | null`
+  - `labelLayout.ts`：`interface LabelCandidate { key: string; x: number; y: number; width: number; height: number; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`、`interface Obstacle { x: number; y: number; radius: number }`、`interface LabelPlacement { key: string; visible: boolean }`、`placeLabels(candidates: LabelCandidate[], obstacles: Obstacle[], viewport: { width: number; height: number }, padding = LABELS.padding): LabelPlacement[]`（输出顺序即放置顺序：`forced` 最先，其余按 `priority` 降序、同分保持输入顺序；`x, y` 是标注矩形的**中心**，矩形为 `[x − width/2, x + width/2] × [y − height/2, y + height/2]`）
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -556,16 +556,20 @@ it('星球优先于它所在的星团', () =>
   expect(pickAt(5, 0, [P(7, 0, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
 it('什么都没点中返回 null', () => expect(pickAt(500, 500, [P(1, 0, 0)], [C(3, 0, 0, 80)])).toBeNull())
 it('指针没动、目标没动：等于按下时的目标', () => {
-  const pressed = { pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } } as PressedTarget
+  const pressed = { pick: { kind: 'planet', id: 1 }, pointer: { x: 100, y: 100 }, object: { x: 100, y: 100 } } as PressedTarget
   expect(resolveClick(pressed, { x: 103, y: 102 }, { x: 101, y: 100 })).toEqual({ kind: 'planet', id: 1 })
 })
+it('偏离目标中心按下、原地松开：算点击（指针位移按按下位置算，不是按目标中心）', () => {
+  const pressed = { pick: { kind: 'planet', id: 1 }, pointer: { x: 112, y: 100 }, object: { x: 100, y: 100 } } as PressedTarget
+  expect(resolveClick(pressed, { x: 112, y: 100 }, { x: 100, y: 100 })).toEqual({ kind: 'planet', id: 1 })
+})
 it('指针移动超过阈值：作废', () =>
-  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } }, { x: 110, y: 100 }, { x: 100, y: 100 })).toBeNull())
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, pointer: { x: 100, y: 100 }, object: { x: 100, y: 100 } }, { x: 110, y: 100 }, { x: 100, y: 100 })).toBeNull())
 it('目标自己移走了：作废，不会点错', () =>
-  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 100, y: 100 } }, { x: 101, y: 100 }, { x: 130, y: 100 })).toBeNull())
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, pointer: { x: 100, y: 100 }, object: { x: 100, y: 100 } }, { x: 101, y: 100 }, { x: 130, y: 100 })).toBeNull())
 it('没有按下记录或目标已不存在：null', () => {
   expect(resolveClick(null, { x: 0, y: 0 }, { x: 0, y: 0 })).toBeNull()
-  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, object: { x: 0, y: 0 } }, { x: 0, y: 0 }, null)).toBeNull()
+  expect(resolveClick({ pick: { kind: 'planet', id: 1 }, pointer: { x: 0, y: 0 }, object: { x: 0, y: 0 } }, { x: 0, y: 0 }, null)).toBeNull()
 })
 
 // labelLayout.test.ts
@@ -588,7 +592,7 @@ it('没有候选返回空数组', () => expect(placeLabels([], [], VP)).toEqual(
 - [ ] **Step 2: 确认失败** — `npm test`。
 - [ ] **Step 3: 实现**
   - `pickAt`：星球命中条件 `距离 ≤ max(radius × planetScale + planetPadPx, planetMinPx)`，多个命中取屏幕距离最小者，并列取 `depth` 小者；没有星球命中再看星团：`到核心的距离 ≤ clusterCorePx` 或 `≤ 轨道盘半径`，取到核心最近者。
-  - `resolveClick`：按下记录为空、目标已不存在、指针位移 > 阈值、目标位移 > 阈值，任一成立返回 `null`，否则返回 `pressed.pick`。
+  - `resolveClick`：按下记录为空、目标已不存在、指针位移 > 阈值、目标位移 > 阈值，任一成立返回 `null`，否则返回 `pressed.pick`。指针位移是松开位置到 `pressed.pointer` 的距离（**不是**到目标中心的距离——可点半径至少 16 像素而阈值是 8 像素，按目标中心算会让偏离中心 8 像素以上的原地点击全部作废），目标位移是 `objectNow` 到 `pressed.object` 的距离。
   - `placeLabels`：按上述顺序放置；标注矩形四周留 `padding`，与已放置的矩形或任一障碍圆相交则 `visible = false`；矩形完全在视口外也 `false`。`forced` 的候选例外：只要矩形不完全在视口外就 `visible = true`，与谁重叠都不管；而且它的矩形不算「已放置」——只保证自己显示，不会让别的候选被隐藏（测试「forced 的一定显示」要求两者都显示）。
   - `proximity`：半径为 0 时不产生 NaN——距离大于 0 时接近度为 0，距离也为 0 时同样取 0。
 - [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
@@ -837,7 +841,7 @@ git commit -m "星图阶段1：星团改为三维星图布局，加入主星与�
 - Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): void`、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。
 - `GalaxyView.vue` 的指针逻辑：
   - 指针移动：`pickAt(x, y, ...scene.screenPoints())` 得到悬停目标；星球 → 光标 `pointer` + 提示；星团 → 光标 `pointer`；否则 `grab`。
-  - 按下：记录 `PressedTarget`（拾取结果 + 该目标的屏幕坐标）。编辑模式下按在星球上则它是拖拽候选。
+  - 按下：记录 `PressedTarget`（拾取结果、按下时指针的屏幕坐标 `pointer`、该目标当时的屏幕坐标 `object`）。编辑模式下按在星球上则它是拖拽候选。
   - 松开：`resolveClick(pressed, 松开位置, 该目标当前的屏幕坐标)`。结果为星球 → 普通模式打开网站（先 `recordVisit`）、编辑模式打开编辑对话框；结果为星团 → 聚焦该星团。
   - 拖动阈值 8 像素，触屏 12 像素（`event.pointerType === 'touch'`）。
   - 右键菜单：按右键时的拾取结果，星球菜单或星团菜单。
