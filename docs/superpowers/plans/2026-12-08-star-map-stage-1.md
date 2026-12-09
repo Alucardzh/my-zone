@@ -932,19 +932,22 @@ git commit -m "星图阶段1：屏幕空间拾取、点星团聚焦、编辑模�
 ### Task 12: 时间膨胀与悬停锁定
 
 **Files:**
-- Modify: `scene/StarScene.ts`
+- Modify: `scene/StarScene.ts`、`core/dilation.ts`、`core/__tests__/dilation.test.ts`
 
 **Interfaces:**
 - Consumes: Task 5 的 `rankPlanets`、`assignOrbits`、`ringRadius`；Task 7 的 `proximity`、`timeScaleFor`、`spreadFor`、`orbitLineOpacityFor`、`iconOpacityFor`、`DILATION`。
+- Produces（`core/dilation.ts`）：`proximityForView(cameraDistance: number, clusterRadius: number, aspect: number): number` = `proximity(cameraDistance × min(1, aspect), clusterRadius)`。聚焦距离按较小的视场角算，竖屏时镜头离星团更远（宽高比 0.46 的手机竖屏约 7.5 倍星团半径，横屏是 3.45 倍）；不折算的话竖屏聚焦后接近度只有约 0.5，几乎没有时间膨胀。场景里一律用它，`aspect` 取画布宽 ÷ 高；横屏（`aspect ≥ 1`）时它与 `proximity` 相同。
 - 星球的轨道分配改为按名次：`setData` 时对每个星团的星球先 `rankPlanets`（`now` 取 `SceneData.now`），再 `assignOrbits`。
-- 每帧对每个星团：`p = proximity(镜头到星团中心的距离, 星团半径)`；`timeScale = timeScaleFor(p)`，若悬停的是这个星团（没有悬停到具体星球）则再乘 `hoverClusterTimeScale`；`spread = spreadFor(p)`；轨道线不透明度、图标不透明度取对应函数值。
+- 每帧对每个星团：`p = proximityForView(镜头到星团中心的距离, 星团半径, 画布宽高比)`；`timeScale = timeScaleFor(p)`，若悬停的是这个星团（没有悬停到具体星球）则再乘 `hoverClusterTimeScale`；`spread = spreadFor(p)`；轨道线不透明度、图标不透明度取对应函数值。
 - 悬停锁定的星球：自己的速度倍率用指数平滑降到 0，时间常数 `hoverLockSeconds`；不再是悬停目标后恢复到所在星团的倍率。
 - `debugState()`：星团增加 `proximity`、`timeScale`；星球增加 `timeScale`。
 
-- [ ] **Step 1: 实现轨道按名次分配、每帧的时间膨胀、环展开、悬停锁定**，扩展 `debugState`。
-- [ ] **Step 2: 通过** — `npm test`、`npm run type-check`。
-- [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
+- [ ] **Step 1: 写失败的测试**（追加到 `dilation.test.ts`）：`proximityForView(50, 10, 1.6)` 等于 `proximity(50, 10)`；`proximityForView(74.6, 10, 0.462)` > 0.99（竖屏聚焦距离 7.46 倍半径）；`proximityForView(350, 10, 0.462)` 为 0（竖屏全景距离）；`aspect` 为 2 时结果与 `aspect` 为 1 相同。确认失败后实现 `proximityForView`。
+- [ ] **Step 2: 实现轨道按名次分配、每帧的时间膨胀、环展开、悬停锁定**，扩展 `debugState`。
+- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
   - 全景时每个星团的 `proximity` 都 ≤ 0.3、`timeScale` ≥ 0.7；聚焦任意一个星团并等稳定后，它的 `proximity` > 0.99、`timeScale` ≤ 0.06。
+  - 把视口改成 600 × 1000 再聚焦一个星团：它的 `proximity` 仍 > 0.99、`timeScale` ≤ 0.06（竖屏折算）。
   - 把指针停在聚焦星团的一颗星球上 1 秒：它的 `timeScale` < 0.01，同星团其它星球的 `timeScale` 仍 ≤ 0.06；移开指针后恢复。
   - 聚焦后最内环星球的 `orbitRadius` 约 3.7；全景时约 2.775。
   - 同一星团里 `heat` 折算后最高的星球在最内环（取 `debugState().planets` 按 `clusterId` 分组，与 mock 数据的热度对照）。
