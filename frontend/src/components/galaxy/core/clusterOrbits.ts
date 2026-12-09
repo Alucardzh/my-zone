@@ -1,0 +1,118 @@
+// 星团内轨道：给一个星团里的星球排环、排槽位、算半径。
+// 热度越高的星球排得越靠前，分到越靠内（越近核心）的环。
+// 本目录模块保持纯净：不依赖 three.js / Vue，不访问 DOM。
+
+import { LAYOUT } from '../settings'
+import { decayHeat } from './heat'
+
+// 环间相位偏移（弧度）：相邻两环的起始角度错开这么多，
+// 避免上下两环的星球连成一条直线
+const RING_PHASE_OFFSET = 0.8
+
+// 空星团半径：一个星团没有星球时也要占位，避免布局计算出现 0
+const EMPTY_CLUSTER_RADIUS = 3
+
+/** 参与排序的星球输入：热度与热度时间戳来自数据层，sortOrder 是后端给定的稳定次序 */
+export interface PlanetRankInput {
+  id: number
+  heat: number
+  heatAt: number | null
+  sortOrder: number
+}
+
+/**
+ * 按折算后的热度给星球排序：热度高的排前面（分内环）。
+ * 并列时 sortOrder 降序（后端给的次序优先），再并列 id 升序保证确定性。
+ * 返回新数组，不修改入参。
+ */
+export function rankPlanets(planets: PlanetRankInput[], now: number): PlanetRankInput[] {
+  const withDecayed = planets.map(p => ({
+    planet: p,
+    decayed: decayHeat(p.heat, p.heatAt, now),
+  }))
+  withDecayed.sort((x, y) => {
+    if (y.decayed !== x.decayed) return y.decayed - x.decayed
+    if (y.planet.sortOrder !== x.planet.sortOrder) return y.planet.sortOrder - x.planet.sortOrder
+    return x.planet.id - y.planet.id
+  })
+  return withDecayed.map(e => e.planet)
+}
+
+/** 某一环能容纳多少颗星球：内环 6 颗起步，每往外一环多 4 颗 */
+export function ringCapacity(ring: number): number {
+  return LAYOUT.ringCapacityBase + ring * LAYOUT.ringCapacityStep
+}
+
+/**
+ * 把 count 颗星球按环容量从内往外装，返回每环实际分到的颗数。
+ * 最后一环通常装不满，颗数就是剩余的真实数量。
+ */
+export function packRings(count: number): number[] {
+  const rings: number[] = []
+  let remaining = count
+  let ring = 0
+  while (remaining > 0) {
+    const size = Math.min(ringCapacity(ring), remaining)
+    rings.push(size)
+    remaining -= size
+    ring++
+  }
+  return rings
+}
+
+/** 一颗星球在星团里分到的轨道槽位 */
+export interface OrbitSlot {
+  id: number
+  /** 环序号，0 = 最内环 */
+  ring: number
+  /** 星球在该环里从 0 开始的序号 */
+  slot: number
+  /** 该环实际分到的星球数（取自 packRings，不是环容量） */
+  slots: number
+  /** 轨道角（弧度） */
+  angle: number
+}
+
+/**
+ * 按给定顺序（应当先用 rankPlanets 排好）从内环往外填轨道。
+ * slots 是该环的实际颗数，所以没填满的环也按实际颗数均匀铺开。
+ */
+export function assignOrbits(ids: number[]): OrbitSlot[] {
+  const rings = packRings(ids.length)
+  const slots: OrbitSlot[] = []
+  let cursor = 0
+  for (let ring = 0; ring < rings.length; ring++) {
+    const count = rings[ring]
+    for (let slot = 0; slot < count; slot++) {
+      slots.push({
+        id: ids[cursor],
+        ring,
+        slot,
+        slots: count,
+        angle: (slot / count) * 2 * Math.PI + ring * RING_PHASE_OFFSET,
+      })
+      cursor++
+    }
+  }
+  return slots
+}
+
+/** 某一环的轨道半径；spread 缩放整个星团的展开程度 */
+export function ringRadius(ring: number, spread: number): number {
+  return (LAYOUT.ringBase + ring * LAYOUT.ringGap) * spread
+}
+
+/** 星团半径：最外环半径（满展开）加上一圈余量；没有星球时给一个占位半径 */
+export function clusterRadius(planetCount: number): number {
+  if (planetCount === 0) {
+    return EMPTY_CLUSTER_RADIUS
+  }
+  const rings = packRings(planetCount)
+  const outerRing = rings.length - 1
+  return ringRadius(outerRing, 1) + LAYOUT.clusterMargin
+}
+
+/** 星团核心半径：随星球数缓慢变大，到封顶值为止 */
+export function coreRadius(planetCount: number): number {
+  return LAYOUT.coreBaseRadius + LAYOUT.coreGrowthPerPlanet * Math.min(planetCount, LAYOUT.coreGrowthCap)
+}
