@@ -297,8 +297,9 @@ export const useWebsitesStore = defineStore('websites', () => {
       if (current) {
         current.heat = result.heat
       }
-    } catch {
-      // 上报失败不提示、不回滚
+    } catch (err) {
+      // 上报失败不提示、不回滚，不影响打开网站；留一条控制台警告便于排查
+      console.warn('上报网站访问失败:', err)
     }
   }
 
