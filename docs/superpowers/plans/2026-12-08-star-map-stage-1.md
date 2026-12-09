@@ -729,16 +729,16 @@ git commit -m "星图阶段1：场景拆出组件，镜头改由 CameraRig 驱�
 ### Task 9: 自由环绕镜头
 
 **Files:**
-- Modify: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`settings.ts`（`CAMERA` 加 `inertiaWindowSeconds`、`inertiaMaxRadPerSecond`）
 
 **Interfaces:**
 - Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——与 `pan` / `zoom` 同一口径：飞行进行中则取消飞行，没在飞行时在目标值上累加；`goal.azimuth −= dx × orbitSensitivity`；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，镜头升高、更俯视）。
-- 惯性：`orbit` 的每次调用把增量累加；`update(dt)` 时若这一帧有增量，速度 = 增量 ÷ `dt`，只应用增量；若没有增量，`goal.azimuth += 角速度 × dt`、极角同理，速度每秒乘 `inertiaKeepPerSecond`，绝对值小于 `0.02 rad/s` 时归零。
+- 惯性：`orbit(dx, dy)` 立即把增量应用到目标值，并把这一笔记进「拖动中」的流水；`endOrbit()`（指针松开时调用）结束拖动，按最近 `inertiaWindowSeconds`（0.1 秒）内的增量之和 ÷ 这些帧的 `dt` 之和算出松手时的角速度（这段窗口里没有增量——按住停稳后松手——速度为 0），两个轴的速度分别封顶到 `inertiaMaxRadPerSecond`（4 rad/s）；之后 `update(dt)` 每帧 `goal.azimuth += 方位角速度 × dt`、极角同理（钳到 8°–172°，被钳住时极角速度归零），速度每秒乘 `inertiaKeepPerSecond`，绝对值小于 `0.02 rad/s` 时归零。**拖动中（调过 `orbit` 还没调 `endOrbit`）不滑行**；`stopInertia()` 取消拖动与余势（`pointercancel`、`lostpointercapture` 以及 `pan` / `zoom` / `flyTo` / `jumpTo` / `cancelFlight` 时都会调它）。`CAMERA` 增加这两个键。
 - `GalaxyView.vue` 的事件映射：
   - 左键拖空白处、以及普通模式下从星球上开始的拖动 → 环绕；编辑模式下从星球上开始的拖动仍是拖星球（Task 11 改造）。
   - 右键拖、中键拖、Shift + 左键拖 → 平移；右键按下后没超过阈值就松开 → 右键菜单。
   - 滚轮 → `rig.zoom(滚轮系数, 指针的 NDC x, 指针的 NDC y)`。
-  - 双击没有点中任何东西的位置 → 飞回全景；Esc → 若在聚焦就飞回全景。
+  - 双击没有点中任何东西的位置 → 飞回全景（**不管当前是否聚焦**——没聚焦但镜头被转过时，双击空白处也要把方位角与极角复位；`focusedCategoryId` 本来就是 null 时 store 监听不会触发，要直接 `flyTo` 全景状态）；Esc → 若在聚焦就飞回全景。
   - 触屏：单指拖环绕；双指捏合缩放（朝两指中点）、双指移动平移；点按等于单击。
   - 用 `setPointerCapture`；`pointerup`、`pointercancel`、`lostpointercapture` 以及指针离开画布时都要结束拖动并清掉悬停。
 
@@ -757,13 +757,30 @@ it('极角被限制在 8°–172°', () => {
 })
 it('松手后有余势，并会停下来', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
-  rig.orbit(10, 0); rig.update(1 / 60)
+  rig.orbit(10, 0); rig.update(1 / 60); rig.endOrbit()
   const a0 = rig.goal().azimuth
   run(rig, 0.3); const a1 = rig.goal().azimuth
   expect(Math.abs(a1 - a0)).toBeGreaterThan(1e-4)
   run(rig, 3); const a2 = rig.goal().azimuth
   run(rig, 1)
   expect(Math.abs(rig.goal().azimuth - a2)).toBeLessThan(1e-6)
+})
+it('按住不动时不滑行；停稳后松手也没有余势', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.orbit(10, 0); rig.update(1 / 60); run(rig, 0.5)
+  const a = rig.goal().azimuth
+  expect(a).toBeCloseTo(-10 * CAMERA.orbitSensitivity, 9)
+  rig.endOrbit(); run(rig, 1)
+  expect(rig.goal().azimuth).toBeCloseTo(a, 9)
+})
+it('余势有上限：一帧之内甩得再快，松手后滑过的角度也有界', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.orbit(600, 0); rig.update(1 / 60); rig.endOrbit()
+  const a0 = rig.goal().azimuth
+  run(rig, 1.5)
+  const glide = Math.abs(rig.goal().azimuth - a0)
+  expect(glide).toBeGreaterThan(0.9)
+  expect(glide).toBeLessThan(1.05)
 })
 it('用户操作会取消飞行', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
@@ -796,7 +813,7 @@ it('飞行途中平移：飞行取消，之后不再向原来的目的地收敛'
 - [ ] **Step 6: Commit**
 
 ```bash
-git add frontend/src/components/galaxy/core frontend/src/components/galaxy/GalaxyView.vue
+git add frontend/src/components/galaxy/core frontend/src/components/galaxy/GalaxyView.vue frontend/src/components/galaxy/settings.ts
 git commit -m "星图阶段1：可自由环绕、朝指针推进的镜头"
 ```
 
