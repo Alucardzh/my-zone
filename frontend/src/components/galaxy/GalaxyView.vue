@@ -25,16 +25,20 @@
       @close="menu.visible = false"
     />
 
-    <!-- 空状态 -->
+    <!-- 空状态：提示正好压在主星上，垫一层半透明深色底，浅色文字才读得出来 -->
     <div
       v-if="!hasClusters"
-      class="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-center"
+      class="pointer-events-none absolute inset-0 flex items-center justify-center"
     >
-      <span class="material-symbols-outlined text-5xl text-slate-600">hub</span>
-      <p class="text-base font-medium text-slate-300">还没有星团</p>
-      <p class="max-w-xs text-sm text-slate-500">
-        展开左上角菜单，点击「添加分类」创建第一个星团
-      </p>
+      <div
+        class="flex flex-col items-center gap-3 rounded-2xl border border-white/10 bg-[#0a0f1c]/70 px-8 py-6 text-center backdrop-blur-md"
+      >
+        <span class="material-symbols-outlined text-5xl text-slate-600">hub</span>
+        <p class="text-base font-medium text-slate-300">还没有星团</p>
+        <p class="max-w-xs text-sm text-slate-500">
+          展开左上角菜单，点击「添加分类」创建第一个星团
+        </p>
+      </div>
     </div>
 
     <!-- 编辑模式提示 -->

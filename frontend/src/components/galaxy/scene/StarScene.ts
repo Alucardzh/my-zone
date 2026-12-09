@@ -3,7 +3,7 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, LAYOUT, PICKING } from '../settings'
+import { CAMERA, LAYOUT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
 import { clusterRadius, coreRadius } from '../core/clusterOrbits'
@@ -115,19 +115,6 @@ const packRings = (count: number): number[] => {
   }
   return rings
 }
-
-// 主星：原点处的暖白色发光球加一圈小光晕（设计：小而亮，泛光不能盖住最近的星团）。
-// 光晕精灵的边长 = 主星半径 × HOME_HALO_SCALE
-const HOME_STAR_COLOR = 0xfff1d6
-const HOME_HALO_SCALE = 4
-const HOME_HALO_OPACITY = 0.85
-
-// 航线不透明度 = 基础值 + 热度加成 × 热度占比（该星团热度 ÷ 最热星团热度）
-const ROUTE_BASE_OPACITY = 0.08
-const ROUTE_HEAT_OPACITY = 0.3
-
-// 拖拽落点的星团核心：在它本来的半径上放大到这个倍数
-const CORE_DROP_SCALE = 1.5
 
 interface PlanetNode {
   id: number
@@ -421,7 +408,7 @@ export class StarScene {
         const routeMaterial = new THREE.LineBasicMaterial({
           color: accent,
           transparent: true,
-          opacity: ROUTE_BASE_OPACITY + ROUTE_HEAT_OPACITY * (maxHeat > 0 ? layout.heat / maxHeat : 0)
+          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * (maxHeat > 0 ? layout.heat / maxHeat : 0)
         })
         this.disposables.push(routeGeometry, routeMaterial)
         this.rootGroup.add(new THREE.Line(routeGeometry, routeMaterial))
@@ -449,8 +436,8 @@ export class StarScene {
       if (!cluster.group.visible) continue
       extent = Math.max(extent, cluster.center.length() + cluster.radius)
     }
-    // 没有可见星团时用主星的半径兜底，保证全景距离大于 0
-    this.mapRadius = Math.max(extent, LAYOUT.homeStarRadius)
+    // 星图很小时退到包围球半径的下限：没有星团时镜头也要退到能看见一颗大小适中的主星
+    this.mapRadius = Math.max(extent, LAYOUT.mapMinRadius)
   }
 
   /** 更新连接状态（只改状态，不重建对象） */
@@ -484,7 +471,7 @@ export class StarScene {
     for (const cluster of this.clusters.values()) {
       const isDropTarget = this.dropClusterId === cluster.id
       // 基准半径随星球数变大；拖拽落点在它上面再放大
-      const targetScale = cluster.coreRadius * (isDropTarget ? CORE_DROP_SCALE : 1)
+      const targetScale = cluster.coreRadius * (isDropTarget ? RENDER.coreDropScale : 1)
       const current = cluster.core.scale.x
       cluster.core.scale.setScalar(current + (targetScale - current) * 0.15)
       cluster.coreMaterial.emissiveIntensity = 1.15 + Math.sin(time * 1.6 + cluster.center.x) * 0.25
@@ -805,8 +792,9 @@ export class StarScene {
   // ============ 内部 ============
   /** 主星：原点处的暖白色发光球加一圈小光晕；几何体用共享的单位球，半径靠缩放 */
   private createHomeStar(): void {
-    // 不受灯光影响，自己发亮
-    const material = new THREE.MeshBasicMaterial({ color: HOME_STAR_COLOR })
+    // 不受灯光影响，自己发亮；也不受雾影响——全景距离有两百多，受雾的话主星会被雾色盖住将近一半，
+    // 就不是「小而亮」的中心参照了（航线、星团、星球照常受雾影响）
+    const material = new THREE.MeshBasicMaterial({ color: RENDER.homeStarColor, fog: false })
     this.disposables.push(material)
     const star = new THREE.Mesh(this.shared.coreGeometry, material)
     star.scale.setScalar(LAYOUT.homeStarRadius)
@@ -814,15 +802,16 @@ export class StarScene {
 
     const haloMaterial = new THREE.SpriteMaterial({
       map: this.shared.haloTexture,
-      color: HOME_STAR_COLOR,
+      color: RENDER.homeStarColor,
       transparent: true,
-      opacity: HOME_HALO_OPACITY,
+      opacity: RENDER.homeStarHaloOpacity,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      fog: false
     })
     this.disposables.push(haloMaterial)
     const halo = new THREE.Sprite(haloMaterial)
-    halo.scale.setScalar(LAYOUT.homeStarRadius * HOME_HALO_SCALE)
+    halo.scale.setScalar(LAYOUT.homeStarRadius * RENDER.homeStarHaloScale)
     this.rootGroup.add(halo)
   }
 

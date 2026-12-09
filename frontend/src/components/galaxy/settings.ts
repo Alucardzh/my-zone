@@ -4,7 +4,7 @@
 export const HEAT_HALF_LIFE_DAYS = 30
 
 // 星图布局常量：星球尺寸、星团内环/环距/容量、核心与展开程度、
-// 星团间排布与重叠消解的迭代参数（后续任务逐项启用）
+// 星团间排布与重叠消解的迭代参数、星图包围球半径的下限（后续任务逐项启用）
 export const LAYOUT = {
   planetRadius: 0.92,
   ringBase: 3.7,
@@ -20,10 +20,22 @@ export const LAYOUT = {
   mapGap: 4,
   mapRadiusStep: 14,
   mapMinMargin: 6,
+  mapMinRadius: 16, // 星图包围球半径的下限（世界单位）：没有星团时镜头也要退到能看见一颗大小适中的主星——按下限 2.2（主星半径）算，主星会占满整屏
   relaxSpringIterations: 120,
   relaxPolishIterations: 60,
   relaxPush: 0.6,
   relaxSpring: 0.03,
+}
+
+// 渲染参数：主星、航线与拖拽落点高亮的颜色 / 尺寸 / 不透明度（其余渲染参数由 Task 14 补进这一组）。
+// 颜色为十六进制 RGB；带 Scale 的两项是倍数（无单位），带 Opacity 的三项是不透明度（0–1）
+export const RENDER = {
+  homeStarColor: 0xfff1d6, // 主星的颜色（暖白色），球体与光晕共用
+  homeStarHaloScale: 4, // 主星光晕精灵的边长 = 主星半径（LAYOUT.homeStarRadius）× 该倍数；设计上主星要小而亮，光晕不能盖住最近的星团
+  homeStarHaloOpacity: 0.85, // 主星光晕的不透明度（0–1）
+  routeBaseOpacity: 0.08, // 航线的基础不透明度（0–1）：没有热度的星团就是这个亮度
+  routeHeatOpacity: 0.3, // 航线的热度加成（0–1）：航线不透明度 = 基础值 + 该值 × 热度占比（该星团热度 ÷ 最热星团热度）
+  coreDropScale: 1.5, // 拖拽落点的星团核心：在它本来的半径上放大到这个倍数（无单位）
 }
 
 // 轨道相机常量：视场角与交互灵敏度、极角限制、平滑与惯性、
