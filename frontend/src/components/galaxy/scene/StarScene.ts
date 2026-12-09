@@ -44,6 +44,12 @@ export interface SceneData {
   now: number
 }
 
+/** screenPoints() 的返回：镜头前方的星球（带它所在星团的 id）与星团，坐标是相对画布左上角的 CSS 像素 */
+export interface ScenePoints {
+  planets: Array<PlanetScreen & { clusterId: number }>
+  clusters: ClusterScreen[]
+}
+
 /**
  * 调试信息：浏览器控制台里读镜头、悬停与各个星团/星球的世界位置和屏幕位置。
  * 只列显示着的星团和它们的星球：隐藏的分类只占位，不画也不参与拾取。
@@ -148,7 +154,7 @@ interface ClusterNode {
   // 核心的基准半径（随星球数变大）
   coreRadius: number
   center: THREE.Vector3
-  // 轨道面在世界坐标里的法向（也就是这个星团的航线方向），轨道盘拾取按它求交
+  // 轨道面在世界坐标里的法向（也就是这个星团的航线方向）；聚焦这个星团时的镜头方位按它算
   axis: THREE.Vector3
   // 星团包围半径（最外环之外再留一圈余量）
   radius: number
@@ -178,10 +184,9 @@ export class StarScene {
   }
 
   private readonly loader = new THREE.TextureLoader()
+  // 拖星球时从镜头过指针发一条射线，与拖拽平面求交
   private readonly raycaster = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
-  private readonly galaxyPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
-  private readonly tmpPlane = new THREE.Plane()
   private readonly tmpColor = new THREE.Color()
   private readonly tmpVector = new THREE.Vector3()
   private readonly tmpVector2 = new THREE.Vector3()
@@ -193,7 +198,8 @@ export class StarScene {
 
   private readonly planets = new Map<number, PlanetNode>()
   private readonly clusters = new Map<number, ClusterNode>()
-  private planetMeshes: THREE.Mesh[] = []
+  // 进行中的星球拖拽（编辑模式）：被拖的星球与它的拖拽平面；没在拖时为 null
+  private planetDrag: { node: PlanetNode; plane: THREE.Plane } | null = null
   private disposables: Disposable[] = []
 
   // 画布尺寸（CSS 像素）：屏幕坐标与宽高比都以它为准
@@ -551,63 +557,43 @@ export class StarScene {
     this.renderer.render(this.world, this.camera)
   }
 
-  /** 沿星球做射线检测；没碰到星球时，看指针射线落在哪个星团的轨道盘里 */
-  pickByRay(ndcX: number, ndcY: number): Pick {
+  /**
+   * 编辑模式：开始拖动一颗星球。拖拽平面过它当前的世界坐标、法向为镜头的朝向，
+   * 之后由 dragPlanetTo 让它在这个平面上跟着指针走；公转就此暂停，endDrag 后回到公转位置。
+   * 星球不在场景里时什么都不做。
+   */
+  beginPlanetDrag(id: number): void {
+    const node = this.planets.get(id)
+    if (!node) return
     this.syncCamera()
-    this.raycaster.setFromCamera(this.ndc.set(ndcX, ndcY), this.camera)
-    const hits = this.raycaster.intersectObjects(this.planetMeshes, false)
-    if (hits.length > 0) {
-      return { kind: 'planet', id: hits[0].object.userData.id as number }
-    }
-
-    // 星团级别的拾取：射线与每个星团的轨道盘（过核心、法向为该星团 axis 的平面上的圆盘）求交，取盘内离核心最近的。
-    // 各个星团的轨道面朝向不同，所以逐个求交：射线与其中一个盘面平行（或者交点在镜头背后），不代表打不中别的星团
-    let best: ClusterNode | null = null
-    let bestDistance = Infinity
-    const point = new THREE.Vector3()
-    for (const cluster of this.clusters.values()) {
-      if (!cluster.group.visible) continue
-      if (!this.raycaster.ray.intersectPlane(this.tmpPlane.setFromNormalAndCoplanarPoint(cluster.axis, cluster.center), point)) continue
-      const distance = point.distanceTo(cluster.center)
-      if (distance <= cluster.radius + 1 && distance < bestDistance) {
-        best = cluster
-        bestDistance = distance
-      }
-    }
-    return best ? { kind: 'cluster', id: best.id } : null
+    // 平面在开始拖动这一刻定下，途中不再跟着镜头变：镜头还在平滑或飞行时，每次移动仍会把星球
+    // 放到指针的射线上，它不会随镜头漂走
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+      this.camera.getWorldDirection(new THREE.Vector3()),
+      node.group.getWorldPosition(new THREE.Vector3())
+    )
+    node.dragging = true
+    this.planetDrag = { node, plane }
   }
 
   /**
-   * 编辑模式拖动星球：让它跟着指针沿星系平面（y=0）移动，
-   * 并返回离它最近的星团 id（落点）；星球已不在场景里时返回 null。
+   * 编辑模式：把正在拖动的星球挪到指针上（指针以 NDC 给出）——从镜头过指针发一条射线，
+   * 与拖拽平面求交，交点换算到它所在星团组的局部坐标（星球组是星团组的子节点）。
+   * 没在拖这颗星球、它已经不在场景里（拖拽途中重建过）、或者射线与平面没有交点时什么都不做。
    */
-  dragPlanetOnPlane(id: number, ndcX: number, ndcY: number): number | null {
-    const node = this.planets.get(id)
-    if (!node) return null
+  dragPlanetTo(id: number, ndcX: number, ndcY: number): void {
+    if (!this.planetDrag) return
+    const { node, plane } = this.planetDrag
+    // 认节点而不只认 id：重建之后同一个 id 可能对应一颗新的星球
+    if (this.planets.get(id) !== node) return
 
-    node.dragging = true
     this.syncCamera()
     this.raycaster.setFromCamera(this.ndc.set(ndcX, ndcY), this.camera)
-    const point = new THREE.Vector3()
+    // 没有交点（射线与平面平行，或者交点在镜头背后）时星球保持原位
+    const point = this.raycaster.ray.intersectPlane(plane, this.tmpVector)
     const home = this.clusters.get(node.clusterId)
-    if (home && this.raycaster.ray.intersectPlane(this.galaxyPlane, point)) {
-      node.group.position.set(point.x - home.center.x, 0, point.z - home.center.z)
-    }
-
-    // 落点：离星球最近的星团（隐藏的星团只占位，不能当落点）
-    let nearest: ClusterNode | null = null
-    let nearestDistance = Infinity
-    const dragPoint = new THREE.Vector3()
-    node.group.getWorldPosition(dragPoint)
-    for (const cluster of this.clusters.values()) {
-      if (!cluster.group.visible) continue
-      const distance = Math.hypot(dragPoint.x - cluster.center.x, dragPoint.z - cluster.center.z)
-      if (distance < nearestDistance) {
-        nearest = cluster
-        nearestDistance = distance
-      }
-    }
-    return nearest?.id ?? null
+    if (!point || !home) return
+    node.group.position.copy(home.group.worldToLocal(point))
   }
 
   /** 拖拽落点的高亮：目标星团的核心放大 */
@@ -615,9 +601,10 @@ export class StarScene {
     this.dropClusterId = clusterId
   }
 
-  /** 结束拖拽：清掉高亮，星球回到公转位置 */
+  /** 结束拖拽：清掉高亮与拖拽平面，星球回到公转位置 */
   endDrag(): void {
     this.dropClusterId = null
+    this.planetDrag = null
     for (const node of this.planets.values()) {
       node.dragging = false
     }
@@ -637,20 +624,20 @@ export class StarScene {
   }
 
   /**
-   * 星球与星团在屏幕上的位置（CSS 像素）、视图深度与渲染半径（像素）。
+   * 星球与星团在屏幕上的位置（CSS 像素）、视图深度与渲染半径（像素）；星球另带它所在星团的 id。
    * 只返回镜头前方的目标：镜头背后的投影是镜像位置，进了拾取会点错。
    */
-  screenPoints(): { planets: PlanetScreen[]; clusters: ClusterScreen[] } {
+  screenPoints(): ScenePoints {
     this.syncCamera()
     const point = new THREE.Vector3()
 
-    const planets: PlanetScreen[] = []
+    const planets: ScenePoints['planets'] = []
     for (const node of this.planets.values()) {
       // 隐藏的星团整组不参与拾取，它的星球也不返回
       if (!this.isShown(node)) continue
       node.group.getWorldPosition(point)
       const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
-      if (projected) planets.push({ id: node.id, ...projected })
+      if (projected) planets.push({ id: node.id, clusterId: node.clusterId, ...projected })
     }
 
     const clusters: ClusterScreen[] = []
@@ -661,7 +648,11 @@ export class StarScene {
       // 核心在镜头背后：整个星团都不返回
       if (!center) continue
 
-      // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算）
+      // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算），
+      // 镜头前方的采样点一个都没有时为 0，只剩核心的可点范围。
+      // 再封顶到「聚焦这个星团时轨道盘在屏幕上的半径」：镜头贴近轨道面时，刚好在镜头前方的采样点
+      // 会投影到画面外很远，不封顶的话整屏都算落在轨道盘里。聚焦时镜头正对轨道面，各采样点的视图深度
+      // 都等于核心的，封顶恰好等于原来的值，不会削掉正常的轨道盘
       let radius = 0
       for (let i = 0; i < PICKING.orbitSamplePoints; i++) {
         const angle = (i / PICKING.orbitSamplePoints) * Math.PI * 2
@@ -671,6 +662,7 @@ export class StarScene {
         const edge = this.project(point, 0)
         if (edge) radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
       }
+      radius = Math.min(radius, cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)))
       clusters.push({ id: cluster.id, x: center.x, y: center.y, depth: center.depth, radius })
     }
 
@@ -689,8 +681,8 @@ export class StarScene {
       return { state: overviewStateFor(this.bounds()), clusterId: null }
     }
 
-    const { fovV, fovH } = this.lens()
-    const distance = cluster.radius / (CAMERA.focusFill * Math.min(Math.tan(fovV / 2), Math.tan(fovH / 2)))
+    // 这里按镜头能到的范围钳制；screenPoints 里轨道盘半径的封顶用的是没钳过的公式值（focusDistance）
+    const distance = this.focusDistance(cluster)
     const maxDistance = this.overviewDistance() * CAMERA.maxDistanceFactor
     const { azimuth, polar } = sphericalFromDirection(cluster.axis)
     return {
@@ -841,11 +833,8 @@ export class StarScene {
     this.disposables.push(material)
 
     const mesh = new THREE.Mesh(this.shared.planetGeometry, material)
-    mesh.userData = { type: 'planet', id: site.id }
     mesh.rotation.x = 0.35
     group.add(mesh)
-    // 隐藏的星团整组不参与拾取，它的星球不进射线检测的名单
-    if (clusterGroup.visible) this.planetMeshes.push(mesh)
 
     const haloMaterial = new THREE.SpriteMaterial({
       map: this.shared.haloTexture,
@@ -957,7 +946,8 @@ export class StarScene {
     this.disposables = []
     this.planets.clear()
     this.clusters.clear()
-    this.planetMeshes = []
+    // 进行中的拖拽随之作废：被拖的星球与落点高亮都属于已经释放的旧对象
+    this.planetDrag = null
     this.dropClusterId = null
   }
 
@@ -965,6 +955,15 @@ export class StarScene {
   private lens(): { fovV: number; fovH: number } {
     const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     return { fovV, fovH: 2 * Math.atan(Math.tan(fovV / 2) * this.camera.aspect) }
+  }
+
+  /**
+   * 聚焦某个星团时的镜头距离（公式值，没按镜头能到的范围钳制）：星团占满视口较短一边的 focusFill。
+   * focusView 与 screenPoints 里轨道盘半径的封顶共用，封顶才恰好等于聚焦时轨道盘在屏幕上的半径
+   */
+  private focusDistance(cluster: ClusterNode): number {
+    const { fovV, fovH } = this.lens()
+    return cluster.radius / (CAMERA.focusFill * Math.min(Math.tan(fovV / 2), Math.tan(fovH / 2)))
   }
 
   /** 保证镜头矩阵是最新的：渲染之外做投影或拾取之前先同步一次（Camera.updateMatrixWorld 会一并更新 matrixWorldInverse） */
@@ -986,13 +985,17 @@ export class StarScene {
     const depth = this.viewDepth(point)
     if (depth <= 0) return null
     point.project(this.camera)
-    const fovV = THREE.MathUtils.degToRad(this.camera.fov)
-    const pixelsPerUnit = this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))
     return {
       x: (point.x * 0.5 + 0.5) * this.width,
       y: (-point.y * 0.5 + 0.5) * this.height,
       depth,
-      radius: worldRadius * pixelsPerUnit
+      radius: worldRadius * this.pixelsPerUnit(depth)
     }
+  }
+
+  /** 视图深度为 depth 的地方，单位世界长度在屏幕上的像素数（CSS 像素）；投影与轨道盘半径的封顶共用 */
+  private pixelsPerUnit(depth: number): number {
+    const { fovV } = this.lens()
+    return this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))
   }
 }

@@ -87,10 +87,10 @@ import { useToastStore } from '@/stores/toast'
 import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { parseHeatAt } from './core/heat'
-import type { Pick } from './core/picking'
+import { pickAt, resolveClick, type ClusterScreen, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig } from './core/cameraRig'
 import { CAMERA, PICKING } from './settings'
-import { StarScene, type SceneData, type SceneWebsite } from './scene/StarScene'
+import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
 
 const emit = defineEmits<{
@@ -189,8 +189,12 @@ let rafId = 0
 let lastTime = 0
 let resizeObserver: ResizeObserver | null = null
 
-// 当前悬停的目标：现在只有星球会留在这里（星团的悬停在 Task 11 接入），提示也只在悬停星球时出现
+// 当前悬停的目标：星球、星团，或 null（什么都没悬停）；提示只在悬停星球时出现
 let hover: Pick = null
+
+// 第一根指针按下时点中的目标：没越过阈值就松开时，点击与右键菜单都按它判定。
+// 手势结束（endGesture）时清掉，之后的松开不会再拿它当点击
+let pressed: PressedTarget | null = null
 
 // 一次手势：从第一根指针按下到它松开。按下时定下候选动作（orbit 环绕 / pan 平移 / planet 拖星球），
 // 位移越过阈值才真正开始拖动；第二根指针落下时改成 pinch（双指缩放 + 平移）
@@ -291,11 +295,13 @@ const tooltipInfo = (id: number) => {
   return { ...info, name: findWebsite(id)?.name ?? info.name }
 }
 
+// 星球 → 弹提示、光标 pointer；星团 → 不弹提示、光标 pointer；什么都没悬停 → 收起提示、光标 grab
 const setHover = (next: Pick) => {
   if (samePick(hover, next)) return
 
   const info = next?.kind === 'planet' ? tooltipInfo(next.id) : null
-  hover = info ? next : null
+  // 星团不弹提示，直接记下；星球取不到提示信息（刚被删掉、或刚转到镜头背后）时当作没悬停
+  hover = next?.kind === 'cluster' ? next : info ? next : null
   if (info) {
     tooltip.value = {
       visible: true,
@@ -308,7 +314,7 @@ const setHover = (next: Pick) => {
   } else {
     tooltip.value.visible = false
   }
-  setCursor(info ? 'pointer' : 'grab')
+  setCursor(hover ? 'pointer' : 'grab')
 }
 
 // 强制清空悬停（场景重建后旧对象已经不在了）
@@ -349,6 +355,38 @@ const updatePointer = (point: { clientX: number; clientY: number }): { x: number
   }
 }
 
+// 指针位置换算成相对画布左上角的 CSS 像素（拾取用的坐标系，与 screenPoints() 一致）；拿不到画布矩形时返回 null
+const canvasPoint = (point: { clientX: number; clientY: number }): { x: number; y: number } | null => {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (!rect) return null
+  return { x: point.clientX - rect.left, y: point.clientY - rect.top }
+}
+
+// 目标在同一次 screenPoints() 里的屏幕位置：星球取它的位置，星团取核心的；
+// 目标不在返回里（被隐藏、到了镜头背后）时为 null
+const screenPositionOf = (pick: Pick, points: ScenePoints): { x: number; y: number } | null => {
+  const list = pick?.kind === 'planet' ? points.planets : pick?.kind === 'cluster' ? points.clusters : []
+  const found = list.find(item => item.id === pick?.id)
+  return found ? { x: found.x, y: found.y } : null
+}
+
+// 拖星球的落点：离指针不超过 PICKING.dropTargetPx 的星团里离指针最近的一个（屏幕距离并列时取更靠前的）。
+// 被拖的星球自己所在的星团不算（excludeClusterId）；隐藏的、镜头背后的星团不在 points 里，自然也不算
+const dropTargetAt = (at: { x: number; y: number }, excludeClusterId: number | undefined, points: ScenePoints): number | null => {
+  let best: ClusterScreen | null = null
+  let bestDistance = Infinity
+  for (const cluster of points.clusters) {
+    if (cluster.id === excludeClusterId) continue
+    const distance = Math.hypot(at.x - cluster.x, at.y - cluster.y)
+    if (distance > PICKING.dropTargetPx) continue
+    if (best === null || distance < bestDistance || (distance === bestDistance && cluster.depth < best.depth)) {
+      best = cluster
+      bestDistance = distance
+    }
+  }
+  return best?.id ?? null
+}
+
 // 这次手势是否归这根指针：双指手势看它是不是那两根之一，其余看它是不是按下时那一根
 const ownsGesture = (pointerId: number): boolean =>
   drag.action === 'pinch' ? drag.pinchIds.includes(pointerId) : pointerId === drag.pointerId
@@ -362,6 +400,7 @@ const endGesture = () => {
   drag.planetId = null
   drag.pinchIds = []
   dropClusterId = null
+  pressed = null
   gestureOver = activePointers.size > 0
   if (wasDragging) setCursor('grab')
 }
@@ -370,8 +409,8 @@ const onPointerDown = (event: PointerEvent) => {
   // 只拦中键的默认行为：Linux 上 Chrome 的中键自动滚动会吞掉后面的移动事件。
   // 左键不拦——拦了的话点画布就不再让搜索框失焦
   if (event.button === 1) event.preventDefault()
-  const ndc = updatePointer(event)
-  if (!ndc || !scene || !rig) return
+  const at = canvasPoint(event)
+  if (!at || !scene || !rig) return
 
   // 新的一次拖动：先停下松手后的余势，免得按住之后镜头还在滑
   rig.stopInertia()
@@ -393,11 +432,15 @@ const onPointerDown = (event: PointerEvent) => {
     drag.lastY = event.clientY
     drag.threshold = touch ? PICKING.touchDragThresholdPx : PICKING.dragThresholdPx
     drag.passed = false
+    // 不管按的是哪个键都先拾取一次：没越过阈值就松开时，点击与右键菜单都按按下时点中的目标判定
+    const points = scene.screenPoints()
+    const pick = pickAt(at.x, at.y, points.planets, points.clusters)
+    const object = screenPositionOf(pick, points)
+    pressed = pick && object ? { pick, pointer: at, object } : null
     // 先看按键：右键、中键、Shift + 左键一律平移，即使按在星球上；
     // 其余——不带 Shift 的左键在编辑模式下按在星球上是拖星球，别的（左键、触屏）是环绕
     const pans = !touch && (event.button !== 0 || event.shiftKey)
-    const pick = pans ? null : scene.pickByRay(ndc.x, ndc.y)
-    drag.planetId = pick?.kind === 'planet' && uiStore.isEditMode ? pick.id : null
+    drag.planetId = !pans && pick?.kind === 'planet' && uiStore.isEditMode ? pick.id : null
     drag.action = pans ? 'pan' : drag.planetId !== null ? 'planet' : 'orbit'
     return
   }
@@ -429,6 +472,7 @@ const startPinch = () => {
 
 // 双指手势：只由 pinchIds 里的那两根手指驱动。两指距离的变化是缩放（朝两指中点），中点的位移是平移。
 // 两指并得太近（小于 pinchMinDistancePx）时不缩放——那时距离上一点抖动就是很大的比值；
+// 上一次的距离也在 pinchMinDistancePx 以内时，张开的那一下同样不缩放（否则从几像素张开会被算成一次凭空的大幅放大）；
 // 单次比值再钳到 pinchStepLimit 的倒数与它之间，一步跳变不会把镜头甩到最近或最远
 const movePinch = (event: PointerEvent) => {
   if (!drag.pinchIds.includes(event.pointerId)) return
@@ -458,8 +502,11 @@ const onPointerMove = (event: PointerEvent) => {
   // 没有指针按着：只做悬停（别的指针按着时也不弹提示）
   if (!active) {
     if (activePointers.size === 0) {
-      const ndc = updatePointer(event)
-      if (ndc) setHover(scene.pickByRay(ndc.x, ndc.y))
+      const at = canvasPoint(event)
+      if (at) {
+        const { planets, clusters } = scene.screenPoints()
+        setHover(pickAt(at.x, at.y, planets, clusters))
+      }
     }
     return
   }
@@ -484,15 +531,23 @@ const onPointerMove = (event: PointerEvent) => {
     drag.passed = true
     setHover(null)
     setCursor('grabbing')
+    // 按住的星球从这一刻起跟着指针走
+    if (drag.action === 'planet' && drag.planetId !== null) scene.beginPlanetDrag(drag.planetId)
   }
   // 越过阈值之后拖动被作废（拖星球途中场景重建，按住的那颗星球已经不在了）：剩下的移动什么都不做
   if (!drag.action) return
 
   if (drag.action === 'planet') {
-    // 编辑模式：沿星系平面拖动星球
+    // 编辑模式：星球在垂直于视线的平面上跟着指针走，落点按指针的屏幕位置找
     const ndc = updatePointer(event)
-    if (ndc && drag.planetId !== null) {
-      dropClusterId = scene.dragPlanetOnPlane(drag.planetId, ndc.x, ndc.y)
+    const at = canvasPoint(event)
+    if (ndc && at && drag.planetId !== null) {
+      const planetId = drag.planetId
+      scene.dragPlanetTo(planetId, ndc.x, ndc.y)
+      const points = scene.screenPoints()
+      // 被拖的星球自己所在的星团不能当落点
+      const homeClusterId = points.planets.find(planet => planet.id === planetId)?.clusterId
+      dropClusterId = dropTargetAt(at, homeClusterId, points)
       scene.setDropTarget(dropClusterId)
     }
     return
@@ -513,11 +568,20 @@ const finishDrag = () => {
   if (websiteId !== null) void applyDrop(websiteId, targetClusterId)
 }
 
-// 没越过阈值就松开：左键 / 触屏点按 → 普通模式打开网站、编辑模式打开编辑对话框；右键 → 右键菜单
+// 松开时判定按下时点中的目标还算不算一次点击：指针从按下到松开的位移、目标在这期间的位移都不超过阈值才算。
+// 目标当前的屏幕位置取自松开这一刻的 screenPoints()；它已经不在返回里（被隐藏、到了镜头背后）时传 null，不算点击
+const resolvePressedClick = (target: PressedTarget, event: PointerEvent): Pick | null => {
+  const at = canvasPoint(event)
+  if (!at || !scene) return null
+  return resolveClick(target, at, screenPositionOf(target.pick, scene.screenPoints()), drag.threshold)
+}
+
+// 没越过阈值就松开：左键 / 触屏点按 → 点中星球时普通模式打开网站、编辑模式打开编辑对话框，
+// 点中星团时聚焦它；右键 → 右键菜单
 const clickAt = (event: PointerEvent) => {
   const button = drag.button
-  const ndc = updatePointer(event)
-  const pick = ndc && scene ? scene.pickByRay(ndc.x, ndc.y) : null
+  // 右键菜单按按下时点中的目标弹；左键 / 触屏要先确认这不是一次拖动
+  const pick = pressed === null ? null : button === 2 ? pressed.pick : resolvePressedClick(pressed, event)
   endGesture()
 
   if (button === 2) {
@@ -525,6 +589,10 @@ const clickAt = (event: PointerEvent) => {
     return
   }
   if (button !== 0) return
+  if (pick?.kind === 'cluster') {
+    uiStore.focusCategory(pick.id)
+    return
+  }
   const website = pick?.kind === 'planet' ? findWebsite(pick.id) : undefined
   if (!website) return
   if (uiStore.isEditMode) {
@@ -586,6 +654,8 @@ const cancelAllPointers = () => {
   activePointers.clear()
   gestureOver = false
   setCursor('grab')
+  // 悬停也一并清掉：之后没有按键的移动不一定再来，星球提示会一直留在屏幕上
+  clearHover()
 }
 
 // 标签页隐藏：与窗口失焦同样处理
@@ -617,9 +687,10 @@ const onContextMenu = (event: MouseEvent) => {
 // 没聚焦：focusedCategoryId 本来就是 null，改它不会触发监听，所以直接飞——
 // 否则镜头被转过之后双击空白处什么都不发生
 const onDoubleClick = (event: MouseEvent) => {
-  const ndc = updatePointer(event)
-  if (!ndc || !scene || !rig) return
-  if (scene.pickByRay(ndc.x, ndc.y) !== null) return
+  const at = canvasPoint(event)
+  if (!at || !scene || !rig) return
+  const { planets, clusters } = scene.screenPoints()
+  if (pickAt(at.x, at.y, planets, clusters) !== null) return
   if (uiStore.focusedCategoryId !== null) uiStore.focusCategory(null)
   else rig.flyTo(scene.focusView(null).state)
 }
