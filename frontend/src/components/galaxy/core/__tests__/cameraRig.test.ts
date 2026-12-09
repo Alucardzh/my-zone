@@ -1,0 +1,74 @@
+import { describe, it, expect } from 'vitest'
+import { CameraRig } from '../cameraRig'
+import { CAMERA } from '../../settings'
+import { vec3, vecLength } from '../vec'
+
+const BOUNDS = { overviewDistance: 200, mapRadius: 100 }
+const HOME = { target: vec3(0, 0, 0), azimuth: 0, polar: Math.PI / 2, distance: 200 }
+const run = (rig: CameraRig, seconds: number) => { for (let t = 0; t < seconds - 1e-9; t += 1 / 60) rig.update(1 / 60) }
+
+describe('CameraRig', () => {
+  it('flyTo 在规定时长后到达目标并结束飞行', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 })
+    expect(rig.isFlying()).toBe(true)
+    run(rig, CAMERA.flightSeconds + 0.1)
+    expect(rig.current().distance).toBeCloseTo(50, 5)
+    expect(rig.isFlying()).toBe(false)
+  })
+  it('飞行途中取消：停在当前位置，之后不再移动', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 }); run(rig, 0.4); rig.cancelFlight()
+    const d = rig.current().distance
+    expect(d).toBeGreaterThan(50); expect(d).toBeLessThan(200)
+    run(rig, 2)
+    expect(rig.current().distance).toBeCloseTo(d, 5)
+  })
+  it('flyTo 只传部分字段时其余沿用当时的目标值', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 }); run(rig, 2)
+    expect(rig.current().target).toEqual(HOME.target)
+    expect(rig.current().azimuth).toBeCloseTo(0)
+  })
+  it('update 平滑逼近目标值', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.zoom(0.5); run(rig, 2)
+    expect(rig.current().distance).toBeCloseTo(100, 3)
+  })
+  it('zoom 朝指针推进：指针在右侧时目标点向镜头右方偏移', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME); rig.setLens(Math.PI / 4, 2)
+    rig.zoom(0.5, 1, 0)
+    expect(rig.goal().distance).toBeCloseTo(100)
+    const halfW = 200 * Math.tan(Math.PI / 8) * 2
+    expect(rig.goal().target.z).toBeCloseTo(-0.5 * halfW)
+    expect(rig.goal().target.x).toBeCloseTo(0)
+  })
+  it('zoom 有距离上下限', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.zoom(0.001); expect(rig.goal().distance).toBeCloseTo(CAMERA.minDistance)
+    rig.jumpTo(HOME); rig.zoom(100); expect(rig.goal().distance).toBeCloseTo(200 * CAMERA.maxDistanceFactor)
+  })
+  it('pan 沿镜头的右、上方向移动目标点', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.pan(100, 0)
+    expect(rig.goal().target.z).toBeCloseTo(100 * 200 * CAMERA.panFactor)
+    rig.pan(0, 100)
+    expect(rig.goal().target.y).toBeCloseTo(100 * 200 * CAMERA.panFactor)
+  })
+  it('目标点不会跑出全图包围球的 targetLimit 倍', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    for (let i = 0; i < 50; i++) rig.pan(500, 0)
+    expect(vecLength(rig.goal().target)).toBeLessThanOrEqual(100 * CAMERA.targetLimit + 1e-6)
+  })
+  it('overviewState 是看原点的默认全景视角', () => {
+    const o = new CameraRig(BOUNDS).overviewState()
+    expect(o.target).toEqual(vec3(0, 0, 0))
+    expect(o.distance).toBe(200)
+    expect(o.azimuth).toBeCloseTo((-35 * Math.PI) / 180, 9)
+    expect(o.polar).toBeCloseTo((62 * Math.PI) / 180, 9)
+  })
+  it('zoomRatio 是当前距离相对全景距离的比例', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, distance: 50 })
+    expect(rig.zoomRatio()).toBeCloseTo(0.25)
+  })
+})
