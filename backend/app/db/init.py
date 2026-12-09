@@ -8,6 +8,7 @@
 
 __all__ = ["init_db", "close_db", "ensure_website_heat_columns"]
 
+import sys
 from typing import Dict
 from tortoise import Tortoise
 from tortoise.transactions import in_transaction
@@ -26,7 +27,8 @@ async def ensure_website_heat_columns() -> None:
 
     generate_schemas 只在建表时写入列，对旧库没有影响，
     因此这里按 PRAGMA 查出已有列名，缺哪列补哪列。
-    失败只记警告日志，不抛出：补列失败不应阻断服务启动。
+    失败只告警、不抛出，并同时输出到控制台：补列失败不应阻断服务启动，
+    但失败后模型查询与库表不一致，网站相关接口会报错，原因必须直接可见。
     """
     try:
         conn = Tortoise.get_connection("default")
@@ -44,6 +46,8 @@ async def ensure_website_heat_columns() -> None:
             logger.info("已为 websites 表补列 heat_at")
     except Exception as e:  # noqa: BLE001 补列失败不阻断启动
         logger.warning("websites 表热度列补列失败: %s", e)
+        # 控制台也留一条：补列失败后所有网站接口都会报错，docker logs 里要看得见原因
+        print(f"ERROR: websites 表热度列补列失败，网站相关接口将报错: {e}", file=sys.stderr)
 
 
 async def init_db(config: Dict) -> None:
