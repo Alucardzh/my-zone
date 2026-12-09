@@ -179,10 +179,10 @@ git commit -m "Docker 编排与文档清理 PostgreSQL，只保留 SQLite 部署
 - Modify: `README.md`（「更新日志」里的迁移说明）
 
 **Interfaces:**
-- 用法：`cd backend && uv run python scripts/migrate_from_postgres.py [--pg-dsn DSN] [--sqlite PATH] [--icons-from DIR] [--verbose] [--apply]`。DSN 也可以由环境变量 `MYNAVI_PG_DSN` 提供（推荐，密码不进命令历史）；两处都没有就报错退出。
+- 用法：`cd backend && uv run python scripts/migrate_from_postgres.py [--pg-dsn DSN] [--sqlite PATH] [--icons-from DIR] [--verbose] [--apply]`。DSN 也可以由环境变量 `MYNAVI_PG_DSN` 提供（推荐：密码不出现在命令行参数里。但 `export …='…密码…'` 本身会进 shell 历史，所以说明里要用 `read -rs` 读入再导出）；两处都没有就报错退出。
 - 默认只演练（dry-run）：连源库、算出将插入 / 跳过 / 映射的数量并打印，不写目标库。加 `--apply` 才写。
 - Produces：把源库 `users`、`categories`、`websites` 三张表并入目标 SQLite；`refresh_tokens` 不迁移（迁移后重新登录）。
-- 脚本不得 import `app.config`（它在导入时读 `/root/.env`，普通用户读不到）。目标库默认路径与项目默认一致：`./db_data/my_navi.sqlite3`；时间按项目时区 `Asia/Shanghai` 处理（与 `db_config["timezone"]` 一致）。
+- 脚本不得 import `app.config`（它在导入时读 `/root/.env`，普通用户读不到）。目标库路径的优先级：`--sqlite` > 环境变量 `POSTGRES_SQLITE_DB_PATH` > `./db_data/my_navi.sqlite3`（与项目默认一致；脚本读的是进程环境，不读 `.env`）。时间按项目时区 `Asia/Shanghai` 处理（与 `db_config["timezone"]` 一致）。
 
 - [ ] **Step 1: 读源库** — 用 `asyncpg`（已是依赖）按表名 `SELECT *`，只取已知列，缺的列取默认值（`heat` 为 0、`heat_at` 为 NULL）。时间列（PostgreSQL 里带时区）换成上海的不带时区时间，写法与项目一致（`YYYY-MM-DD HH:MM:SS.ffffff`）。
 - [ ] **Step 2: 合并规则** — 全部在一个事务里，任何一步出错就回滚，目标库保持原样：
@@ -194,6 +194,7 @@ git commit -m "Docker 编排与文档清理 PostgreSQL，只保留 SQLite 部署
   - 目标库里缺 `users` / `categories` / `websites` 表，或 `websites` 缺 `heat`、`heat_at` 列 → 提示「先启动一次后端再迁移」并退出，不写任何东西。
   - `--apply` 时写之前先用 `sqlite3` 的 `Connection.backup()` 给目标库做一份在线备份：`db_data/backup/before_pg_migration_<时间>.sqlite3`（目录不存在就创建）。
   - 结束时打印汇总：各表插入 / 跳过 / 映射的数量、备份文件路径。`--verbose` 时逐条列出插入了什么、跳过了什么。
+  - Ctrl-C 的语义要老实：只用 `asyncio.run` 包住「读源库」这一步，备份、事务、拷图标留在同步的流程里。否则第一次 Ctrl-C 只会给主任务打取消标记，同步段照常提交，最后却打印「已中断」——写入已经发生而退出状态说中断。
 - [ ] **Step 4: `--icons-from DIR`（可选）** — 把这次插入的网站引用的图标文件从 `DIR` 拷到 `./icons/`，目标已存在的不覆盖；汇总里写明拷了几个、源目录里缺了几个。
 - [ ] **Step 5: 验证** — 用一次性的 PostgreSQL 容器，不碰本机其它容器：
   - 起容器（镜像本机已有）：
@@ -203,7 +204,7 @@ git commit -m "Docker 编排与文档清理 PostgreSQL，只保留 SQLite 部署
     DSN：`postgresql://its_me:migrate_test_pw@127.0.0.1:55432/my_navi`。
   - 在容器里建旧库的三张表并插入样例数据，至少覆盖：两个用户、三个分类（其中一个的 `created_user` 是第二个用户）、六个网站。其中各有一条与目标库「同用户名」「同分类名」「同 URL（末尾多一个斜杠）」的记录；另有一个用户的 id 与目标库里现有用户的 id 相同但用户名不同（测 id 冲突）；一条网站带 `icon` 文件名，并在一个临时目录里放好对应文件。旧库的列与旧模型一致（`websites` 没有 `heat`、`heat_at`）。
   - 目标库：用 `Tortoise.init` + `generate_schemas` 把当前模型建到 `db_data/migrate_test.sqlite3`。脚本放 /tmp，在 `backend/` 下用 `unshare -r -m sh -c 'mount -t tmpfs tmpfs /root && exec uv run python /tmp/<脚本>.py'` 跑（`app.config` 只能在里面导入），环境变量 `POSTGRES_SQLITE_DB_PATH=./db_data/migrate_test.sqlite3`。再手工插入一个用户、一个分类、一个网站作为「目标库已有数据」。
-  - 检查项（每项给出真实输出）：
+  - 检查项（每项给出真实输出；**完整的运行日志保存到 `.superpowers/sdd/2026-12-09-sqlite-only/task-S2-verify.log`，不要随清理删除**——审查者要能回看每一项的结论行）：
     1. dry-run 不改库：跑前跑后各表行数相同，打印的数量与预期一致。
     2. `--apply` 之后：新用户 / 新分类 / 新网站的数量正确；三条「已存在」的都被跳过，且 id 映射到了已有记录（新网站的 `category_id`、`owner_id` 指向已有记录的 id）；id 冲突的用户拿到了新的 id；`created_at` 是不带时区的上海时间；热度是 0 / NULL；备份文件已生成。
     3. 再跑一次 `--apply`：全部跳过，行数不变（幂等）。
