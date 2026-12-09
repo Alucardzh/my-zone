@@ -610,7 +610,7 @@ git commit -m "星图阶段1：时间膨胀、球坐标、屏幕拾取与标注�
 把 1330 行的 `GalaxyView.vue` 拆开，行为保持不变（网格布局此时原样保留，Task 10 才替换）；镜头改由纯类 `CameraRig` 驱动。这是本阶段最大的一次搬动，只做「搬家 + 镜头」，不要顺手改布局和视觉。
 
 **Files:**
-- Create: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`scene/StarScene.ts`、`scene/assets.ts`、`scene/cameraAdapter.ts`
+- Create: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`scene/StarScene.ts`、`scene/assets.ts`、`scene/cameraAdapter.ts`、`starmap.d.ts`（`window.__starmap` 的类型声明，只给开发钩子用）
 - Modify: `frontend/src/components/galaxy/GalaxyView.vue`
 
 **Interfaces:**
@@ -621,11 +621,11 @@ git commit -m "星图阶段1：时间膨胀、球坐标、屏幕拾取与标注�
   - `class CameraRig`：`constructor(bounds: CameraRigBounds)`；`setBounds(bounds)`；`setLens(fovRad: number, aspect: number)`；`current(): CameraState`（平滑后的当前值）；`goal(): CameraState`；`overviewState(): CameraState`（看原点、默认方位角与极角、`overviewDistance`）；`zoomRatio(): number`；`jumpTo(state: Partial<CameraState>)`（立即跳转，缺的字段沿用当前值）；`flyTo(state: Partial<CameraState>, seconds = CAMERA.flightSeconds)`（缺的字段沿用当时的目标值；easeInOutCubic；方位角走最短弧）；`cancelFlight()`（目标值设为当前值）；`isFlying()`；`pan(dxPx, dyPx)`；`zoom(factor, cursorNdcX = 0, cursorNdcY = 0)`；`update(dt)`。
   - `pan`：目标点减去「镜头右方向 × dx」、加上「镜头上方向 × dy」，再乘 `距离 × panFactor`；镜头右方向 = `(sin a, 0, −cos a)`，上方向 = `(−cos p·cos a, sin p, −cos p·sin a)`。目标点长度超过 `mapRadius × targetLimit` 时缩回到边界。
   - `zoom`：`新距离 = clamp(目标距离 × factor, minDistance, overviewDistance × maxDistanceFactor)`；设实际比例 `k = 新距离 ÷ 原目标距离`，目标点加上 `(右方向 × cursorNdcX × halfW + 上方向 × cursorNdcY × halfH) × (1 − k)`，其中 `halfH = 原目标距离 × tan(fov / 2)`、`halfW = halfH × aspect`；然后同样限制在包围球内。
-  - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。平滑只用于用户操作（环绕、平移、缩放）与取消飞行之后；**飞行期间 `current` 直接取缓动路径上的值，不经平滑**（否则到达后还会拖一段尾巴，「规定时长后到达目标」的测试不成立），飞行结束时 `current` 与目标值相等。
+  - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。平滑只用于用户操作（环绕、平移、缩放）与取消飞行之后；**飞行期间 `current` 直接取缓动路径上的值，不经平滑**（否则到达后还会拖一段尾巴，「规定时长后到达目标」的测试不成立），飞行结束时 `current` 与目标值相等。`pan` / `zoom` 只在**飞行进行中**才取消飞行（目标值设为当前值）再叠加本次操作；没在飞行时直接在目标值上累加——否则同一帧里连续的滚轮、连续的 pointermove 会互相覆盖，只剩最后一次生效。
 - Produces（`scene/cameraAdapter.ts`）：`applyCameraState(camera: THREE.PerspectiveCamera, state: CameraState): void`（位置 = 目标点 + 距离 × `directionFromSpherical`，再 `lookAt` 目标点；`camera.up` 固定为 `(0, 1, 0)`）。
 - Produces（`scene/StarScene.ts`）：
   - `interface SceneCategory { id: number; name: string; sortOrder: number; visible: boolean }`、`interface SceneWebsite { id: number; categoryId: number; name: string; icon?: string; sortOrder: number; heat: number; heatAt: number | null; status: ConnectionStatus }`、`interface SceneData { categories: SceneCategory[]; websites: SceneWebsite[]; now: number }`
-  - `class StarScene`：`readonly camera: THREE.PerspectiveCamera`；`constructor(canvas: HTMLCanvasElement)`；`resize(width, height)`；`setData(data: SceneData)`（整体重建，先释放旧对象）；`setStatuses(statuses: Array<{ id: number; status: ConnectionStatus }>)`；`setDimmed(keepIds: ReadonlySet<number> | null)`；`setEditMode(on: boolean)`；`update(dt: number, hover: Pick)`（每帧更新对象并渲染）；`pickByRay(ndcX, ndcY): Pick`（沿用现有的星球射线检测，Task 11 会换成屏幕拾取）；`screenPoints(): { planets: PlanetScreen[]; clusters: ClusterScreen[] }`；`focusView(categoryId: number | null): { state: CameraState; clusterId: number | null }`；`bounds(): CameraRigBounds`；`debugState(): StarMapDebug`；`dispose()`
+  - `class StarScene`：`readonly camera: THREE.PerspectiveCamera`；`constructor(canvas: HTMLCanvasElement)`；`resize(width, height)`；`setData(data: SceneData)`（整体重建，先释放旧对象）；`setStatuses(statuses: Array<{ id: number; status: ConnectionStatus }>)`；`setDimmed(keepIds: ReadonlySet<number> | null)`；`setEditMode(on: boolean)`；`update(dt: number, hover: Pick)`（每帧更新对象并渲染）；`pickByRay(ndcX, ndcY): Pick`（沿用现有的星球射线检测，Task 11 会换成屏幕拾取）；`screenPoints(): { planets: PlanetScreen[]; clusters: ClusterScreen[] }`（只返回镜头前方的目标，视图深度 ≤ 0 的不返回；`debugState()` 仍列出全部，并明确标出镜头背后的条目。星团的轨道盘半径取最外环上 `PICKING.orbitSamplePoints` 个采样点的屏幕距离的最大值——这个键由本任务加进 `settings.ts`，值为 8）；`focusView(categoryId: number | null): { state: CameraState; clusterId: number | null }`；`bounds(): CameraRigBounds`；`debugState(): StarMapDebug`；`dispose()`
   - `interface StarMapDebug { camera: CameraState; zoomRatio: number; flying: boolean; hover: Pick; clusters: Array<{ id; name; position: Vec3; radius; screen: { x; y; radius } }>; planets: Array<{ id; name; clusterId; position: Vec3; orbitRadius; screen: { x; y; radius } }> }`
   - `overviewDistance()` = 包围球半径 `÷ sin(min(fovV, fovH) / 2) × overviewPadding`；`bounds()` 的 `mapRadius` = 包围球半径。
 - `GalaxyView.vue` 只保留：模板、提示、右键菜单与三个处理函数、拖拽落点、store 监听、指针事件、生命周期。每帧顺序：`rig.setBounds(scene.bounds())` → `rig.setLens(...)` → `rig.update(dt)` → `applyCameraState` → `scene.update(dt, hover)`。
@@ -709,14 +709,14 @@ it('zoomRatio 是当前距离相对全景距离的比例', () => {
   - `assets.ts`：`createHaloTexture`、`createPlanetTexture`、`createCharSprite`、`createLabelSprite`（原样搬入）。
   - `StarScene.ts`：`initScene` → 构造函数；`resize`；`disposeScene / buildScene / createPlanet` → `setData`（网格布局代码原样搬入）；`syncStatuses / applySearch` → `setStatuses / setDimmed`；`animate` 里除镜头和提示跟随之外的全部内容 → `update`，末尾渲染。沿用 `disposables` 模式。
   - 场景不再直接读 store：`GalaxyView.vue` 里新增 `buildSceneData(): SceneData`，从 `websitesStore.categories`（`visible = !isCategoryHidden(id)`）、`websitesStore.websites`（`heatAt = parseHeatAt(heat_at)`）组装，`structureKey` 变化时调用 `setData`。没有对应分类的网站不进入 `SceneData`。
-- [ ] **Step 5: 改写 `GalaxyView.vue` 的镜头与事件** — 首次构建后 `rig.jumpTo(rig.overviewState())`；拖动平移改调 `rig.pan`；滚轮改调 `rig.zoom(deltaY > 0 ? 1.12 : 0.89)`；聚焦与回全景改调 `rig.flyTo(scene.focusView(id).state)`；重建场景后保持原来的「聚焦中的星团还在就继续聚焦，否则回全景」。
+- [ ] **Step 5: 改写 `GalaxyView.vue` 的镜头与事件** — 首次构建后 `rig.jumpTo(rig.overviewState())`；拖动平移改调 `rig.pan`；滚轮改调 `rig.zoom(deltaY > 0 ? 1.12 : 0.89)`；聚焦与回全景改调 `rig.flyTo(scene.focusView(id).state)`；重建场景后的镜头（Review Focus 3 的「镜头意图保留」）：之前在全景 → 飞到新的全景（空星图里新建第一个分类时镜头才不会贴在它上面）；聚焦中的星团还在 → 飞到它的位置；否则镜头保持不动，只经 `setBounds` 把距离收进新的范围。
 - [ ] **Step 6: 通过** — `npm test`、`npm run type-check`、`npm run build`。
 - [ ] **Step 7: 浏览器检查**（`npm run dev`，打开 `/dev/starmap`）
   - 画面内容与改造前相当：20 个星团、150 颗星球、状态色与轨道都在；控制台无异常。（星团会比改造前小一些——全景距离改成了按包围球计算，Task 10 换成三维布局后才是最终效果。）
   - `__starmap.rig.zoomRatio()` 滚轮向上后变小；拖动后 `__starmap.rig.current().target` 改变。
   - 侧边栏点一个分类：`__starmap.scene.debugState().flying` 先为 `true`，约 1.2 秒后为 `false`，`camera.target` 等于该星团的 `position`；点「回到全景」后恢复。
   - `?mock=small`、`?mock=empty` 都正常显示，无异常（Review Focus 1）。
-  - **数据在交互途中变化**（Review Focus 3）：悬停一颗星球让提示出现，然后在侧边栏切换另一个分类的可见性——无异常，提示消失（悬停已清空），镜头停留在原处。
+  - **数据在交互途中变化**（Review Focus 3）：悬停一颗星球让提示出现，然后在侧边栏切换另一个分类的可见性——无异常，提示消失（悬停已清空），镜头停留在原处。先缩放或平移再切换，镜头同样停在原处。
 - [ ] **Step 8: Commit**
 
 ```bash
@@ -732,7 +732,7 @@ git commit -m "星图阶段1：场景拆出组件，镜头改由 CameraRig 驱�
 - Modify: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
 
 **Interfaces:**
-- Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——取消飞行；`goal.azimuth −= dx × orbitSensitivity`；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，镜头升高、更俯视）。
+- Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——与 `pan` / `zoom` 同一口径：飞行进行中则取消飞行，没在飞行时在目标值上累加；`goal.azimuth −= dx × orbitSensitivity`；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，镜头升高、更俯视）。
 - 惯性：`orbit` 的每次调用把增量累加；`update(dt)` 时若这一帧有增量，速度 = 增量 ÷ `dt`，只应用增量；若没有增量，`goal.azimuth += 角速度 × dt`、极角同理，速度每秒乘 `inertiaKeepPerSecond`，绝对值小于 `0.02 rad/s` 时归零。
 - `GalaxyView.vue` 的事件映射：
   - 左键拖空白处、以及普通模式下从星球上开始的拖动 → 环绕；编辑模式下从星球上开始的拖动仍是拖星球（Task 11 改造）。
@@ -769,6 +769,19 @@ it('用户操作会取消飞行', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
   rig.flyTo({ distance: 50 }); rig.orbit(1, 0)
   expect(rig.isFlying()).toBe(false)
+})
+it('没在飞行时，连续操作在目标值上累加，不会互相覆盖', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.zoom(0.5); rig.zoom(0.5)
+  expect(rig.goal().distance).toBeCloseTo(50)
+})
+it('飞行途中平移：飞行取消，之后不再向原来的目的地收敛', () => {
+  const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+  rig.flyTo({ distance: 50 }); run(rig, 0.4); rig.pan(10, 0)
+  expect(rig.isFlying()).toBe(false)
+  const d = rig.current().distance
+  run(rig, 2)
+  expect(rig.current().distance).toBeGreaterThan(d - 1e-6)
 })
 ```
 
@@ -838,6 +851,7 @@ git commit -m "星图阶段1：星团改为三维星图布局，加入主星与�
 
 **Interfaces:**
 - Consumes: Task 7 的 `pickAt`、`resolveClick`、`PressedTarget`、`PICKING`。
+- 接手 Task 8 时的三条注意：悬停星团时 `hover` 要是 `{ kind: 'cluster', id }`（`GalaxyView.vue` 的 `setHover` 现在会把星团丢成 `null`，要改）；右键星团菜单原来靠 `pickByRay` 的平面求交，换成 `pickAt` 后不能丢；镜头背后的目标不参与拾取（`screenPoints()` 已经不返回它们，不要再从别处取）。
 - Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): void`、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。
 - `GalaxyView.vue` 的指针逻辑：
   - 指针移动：`pickAt(x, y, ...scene.screenPoints())` 得到悬停目标；星球 → 光标 `pointer` + 提示；星团 → 光标 `pointer`；否则 `grab`。
