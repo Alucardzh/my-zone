@@ -5,7 +5,13 @@
 
 import { CAMERA } from '../settings'
 import { vec3, vecAdd, vecLength, vecLerp, vecScale, vecSub, type Vec3 } from './vec'
-import { directionFromSpherical, shortestAngleDelta } from './spherical'
+import { clampPolar, directionFromSpherical, shortestAngleDelta } from './spherical'
+
+/**
+ * 松手后的余势衰减到这个角速度（弧度/秒）以下就归零：
+ * 不归零的话目标值会以看不见的速度一直变，镜头永远到不了静止
+ */
+const INERTIA_STOP_RAD_PER_SECOND = 0.02
 
 /** 镜头状态：目标点、方位角（弧度）、极角（弧度，从 +Y 量起）、镜头到目标点的距离 */
 export interface CameraState {
@@ -88,6 +94,10 @@ export class CameraRig {
   private fovRad = degToRad(CAMERA.fov)
   private aspect = 1
   private flight: Flight | null = null
+  // 松手后的余势：方位角与极角的角速度（弧度/秒），update 按它推进目标值并逐帧衰减
+  private spin = { azimuth: 0, polar: 0 }
+  // 这一帧里 orbit 累计的角增量（弧度）：update 用它估算松手时的速度，结算后清空
+  private orbitStep = { azimuth: 0, polar: 0 }
 
   constructor(bounds: CameraRigBounds) {
     this.bounds = { ...bounds }
@@ -137,6 +147,7 @@ export class CameraRig {
 
   /** 立即跳转并结束飞行；缺的字段沿用当前值 */
   jumpTo(state: Partial<CameraState>): void {
+    this.stopInertia()
     this.want = mergeState(this.now, state)
     this.now = cloneState(this.want)
     this.flight = null
@@ -147,6 +158,8 @@ export class CameraRig {
    * 规定时长后到达，方位角走最短弧。
    */
   flyTo(state: Partial<CameraState>, seconds: number = CAMERA.flightSeconds): void {
+    // 余势不带进飞行：否则飞到之后镜头还会自己滑
+    this.stopInertia()
     this.flight = { from: this.current(), elapsed: 0, seconds }
     this.want = mergeState(this.want, state)
   }
@@ -155,10 +168,19 @@ export class CameraRig {
   cancelFlight(): void {
     this.flight = null
     this.want = this.current()
+    this.stopInertia()
   }
 
   isFlying(): boolean {
     return this.flight !== null
+  }
+
+  /** 停下松手后的余势（新的拖动开始时调用）：只清速度与还没结算的拖动增量，不动目标值、不打断飞行 */
+  stopInertia(): void {
+    this.spin.azimuth = 0
+    this.spin.polar = 0
+    this.orbitStep.azimuth = 0
+    this.orbitStep.polar = 0
   }
 
   // 用户操作前先停下飞行：飞行中则目标值设为当前值。
@@ -167,9 +189,27 @@ export class CameraRig {
     if (this.flight !== null) this.cancelFlight()
   }
 
+  /**
+   * 环绕：目标值的方位角减少 dx 像素 × 灵敏度、极角减少 dy 像素 × 灵敏度
+   * （向下拖，镜头升高、更俯视），极角收在 8°–172°。与 pan / zoom 同一口径：飞行进行中才取消飞行。
+   * 目标值当场改变；这一笔实际转过的角度记进 orbitStep，update 用它估算松手后的余势
+   */
+  orbit(dxPx: number, dyPx: number): void {
+    this.stopFlight()
+    const dAzimuth = -dxPx * CAMERA.orbitSensitivity
+    const polar = clampPolar(this.want.polar - dyPx * CAMERA.orbitSensitivity)
+    // 顶在 8° / 172° 上的那一段不算：记的是钳制之后实际转过的量
+    const dPolar = polar - this.want.polar
+    this.want.azimuth += dAzimuth
+    this.want.polar = polar
+    this.orbitStep.azimuth += dAzimuth
+    this.orbitStep.polar += dPolar
+  }
+
   /** 平移：拖动 dx 像素目标点向镜头左方移、拖动 dy 像素目标点向镜头上方移（画面跟着手走） */
   pan(dxPx: number, dyPx: number): void {
     this.stopFlight()
+    this.stopInertia()
     const { right, up } = cameraFrame(this.want)
     // 距离取当前值（用户实际看到的远近）；右、上方向取目标值的方位角与极角
     const scale = this.now.distance * CAMERA.panFactor
@@ -180,6 +220,7 @@ export class CameraRig {
   /** 缩放：目标距离乘 factor 后收进距离范围；指针不在画面正中时，目标点朝指针所在的点推进 */
   zoom(factor: number, cursorNdcX: number = 0, cursorNdcY: number = 0): void {
     this.stopFlight()
+    this.stopInertia()
     const before = this.want.distance
     const next = this.clampDistance(before * factor)
     // 实际缩放到的比例：已到距离上下限时为 1，目标点不再偏移
@@ -192,8 +233,11 @@ export class CameraRig {
     this.want.distance = next
   }
 
-  /** 每帧调用：飞行中当前值取缓动路径上的值；否则向目标值平滑逼近 */
+  /** 每帧调用：飞行中当前值取缓动路径上的值；否则先推进松手后的余势，再向目标值平滑逼近 */
   update(dt: number): void {
+    // dt ≤ 0（同一时间戳的两帧）时什么都不做：拖动增量留到下一帧一起结算
+    if (dt <= 0) return
+
     const flight = this.flight
     if (flight !== null) {
       flight.elapsed += dt
@@ -218,6 +262,8 @@ export class CameraRig {
       return
     }
 
+    this.applyInertia(dt)
+
     // 平滑：这一帧走完剩余差距的 1 − exp(−smoothRate × dt)
     const s = 1 - Math.exp(-CAMERA.smoothRate * dt)
     this.now = {
@@ -226,6 +272,35 @@ export class CameraRig {
       polar: lerp(this.now.polar, this.want.polar, s),
       distance: lerp(this.now.distance, this.want.distance, s)
     }
+  }
+
+  /**
+   * 松手后的余势。这一帧有拖动增量：增量已经由 orbit 应用进目标值，这里只结算出速度，不重复应用；
+   * 没有增量：按速度推进目标值，速度每秒保留 inertiaKeepPerSecond，降到 INERTIA_STOP_RAD_PER_SECOND 以下就归零
+   */
+  private applyInertia(dt: number): void {
+    const spin = this.spin
+    const step = this.orbitStep
+    if (step.azimuth !== 0 || step.polar !== 0) {
+      spin.azimuth = step.azimuth / dt
+      spin.polar = step.polar / dt
+      step.azimuth = 0
+      step.polar = 0
+      return
+    }
+    if (spin.azimuth === 0 && spin.polar === 0) return
+
+    this.want.azimuth += spin.azimuth * dt
+    const polar = this.want.polar + spin.polar * dt
+    this.want.polar = clampPolar(polar)
+    // 被钳到 8° 或 172°：极角的余势归零，不在边界上积着速度
+    if (this.want.polar !== polar) spin.polar = 0
+
+    const keep = Math.pow(CAMERA.inertiaKeepPerSecond, dt)
+    spin.azimuth *= keep
+    spin.polar *= keep
+    if (Math.abs(spin.azimuth) < INERTIA_STOP_RAD_PER_SECOND) spin.azimuth = 0
+    if (Math.abs(spin.polar) < INERTIA_STOP_RAD_PER_SECOND) spin.polar = 0
   }
 
   private clampDistance(distance: number): number {

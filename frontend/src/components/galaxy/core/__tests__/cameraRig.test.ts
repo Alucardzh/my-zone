@@ -101,4 +101,42 @@ describe('CameraRig', () => {
     rig.flyTo(rig.overviewState()); run(rig, CAMERA.flightSeconds + 0.1)
     expect(rig.isAtOverview()).toBe(true)
   })
+  it('orbit 按拖动量改变方位角', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(100, 0)
+    expect(rig.goal().azimuth).toBeCloseTo(-100 * CAMERA.orbitSensitivity)
+  })
+  it('极角被限制在 8°–172°', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(0, -1e6); expect(rig.goal().polar).toBeCloseTo((172 * Math.PI) / 180)
+    rig.orbit(0, 2e6); expect(rig.goal().polar).toBeCloseTo((8 * Math.PI) / 180)
+  })
+  it('松手后有余势，并会停下来', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(10, 0); rig.update(1 / 60)
+    const a0 = rig.goal().azimuth
+    run(rig, 0.3); const a1 = rig.goal().azimuth
+    expect(Math.abs(a1 - a0)).toBeGreaterThan(1e-4)
+    run(rig, 3); const a2 = rig.goal().azimuth
+    run(rig, 1)
+    expect(Math.abs(rig.goal().azimuth - a2)).toBeLessThan(1e-6)
+  })
+  it('用户操作会取消飞行', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 }); rig.orbit(1, 0)
+    expect(rig.isFlying()).toBe(false)
+  })
+  it('没在飞行时，连续操作在目标值上累加，不会互相覆盖', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.zoom(0.5); rig.zoom(0.5)
+    expect(rig.goal().distance).toBeCloseTo(50)
+  })
+  it('飞行途中平移：飞行取消，之后不再向原来的目的地收敛', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 }); run(rig, 0.4); rig.pan(10, 0)
+    expect(rig.isFlying()).toBe(false)
+    const d = rig.current().distance
+    run(rig, 2)
+    expect(rig.current().distance).toBeGreaterThan(d - 1e-6)
+  })
 })
