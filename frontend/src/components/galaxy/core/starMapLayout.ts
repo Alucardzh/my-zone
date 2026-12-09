@@ -6,6 +6,8 @@
 import { LAYOUT } from '../settings'
 import { vec3, vecScale, vecNormalize, type Vec3 } from './vec'
 import { clusterDirection } from './direction'
+import { clusterRadius } from './clusterOrbits'
+import { decayHeat } from './heat'
 
 /** 参与布局的星团输入：radius 来自 clusterRadius，heat 是调用方折算后的热度 */
 export interface ClusterSpec {
@@ -93,4 +95,36 @@ export function layoutStarMap(clusters: ClusterSpec[]): ClusterPlacement[] {
   for (let i = 0; i < LAYOUT.relaxSpringIterations; i++) relaxOnce(pos, radii, anchors, true)    // 带弹簧
   for (let i = 0; i < LAYOUT.relaxPolishIterations; i++) relaxOnce(pos, radii, anchors, false)  // 只推开
   return sorted.map((c, k) => ({ id: c.id, position: pos[k], direction: vecNormalize(pos[k]), rank: k, idealRadius: idealRadii[k] }))
+}
+
+/** 生成 ClusterSpec 的原始输入：一个分类和它里面的星球（只取算半径与热度要用的字段） */
+export interface ClusterSpecSource {
+  id: number
+  sortOrder: number
+  visible: boolean
+  sites: ReadonlyArray<{ heat: number; heatAt: number | null; sortOrder: number }>
+}
+
+/**
+ * 由各分类（隐藏的也在内）和它们的星球生成布局输入：radius = clusterRadius(星球数)，
+ * heat = 各星球折算到 now 的热度之和（now 是当前时间戳，毫秒），id / sortOrder / visible 原样带过去。
+ * 输出顺序与输入一致，不改入参。
+ */
+export function clusterSpecsFrom(groups: readonly ClusterSpecSource[], now: number): ClusterSpec[] {
+  return groups.map(group => ({
+    id: group.id,
+    radius: clusterRadius(group.sites.length),
+    heat: group.sites.reduce((sum, site) => sum + decayHeat(site.heat, site.heatAt, now), 0),
+    sortOrder: group.sortOrder,
+    planetCount: group.sites.length,
+    visible: group.visible
+  }))
+}
+
+/**
+ * 热度占比：heat ÷ maxHeat，钳在 0–1；maxHeat 不大于 0（全都没有热度）时取 0。
+ */
+export function heatShare(heat: number, maxHeat: number): number {
+  if (maxHeat <= 0) return 0
+  return Math.min(1, Math.max(0, heat / maxHeat))
 }

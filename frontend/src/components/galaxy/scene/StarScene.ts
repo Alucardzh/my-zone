@@ -6,9 +6,8 @@ import { ConnectionStatus } from '@/types'
 import { CAMERA, LAYOUT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
-import { clusterRadius, coreRadius } from '../core/clusterOrbits'
-import { decayHeat } from '../core/heat'
-import { layoutStarMap, type ClusterSpec } from '../core/starMapLayout'
+import { coreRadius } from '../core/clusterOrbits'
+import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
 import type { ClusterScreen, Pick, PlanetScreen, ScreenPoint } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
@@ -203,7 +202,7 @@ export class StarScene {
   // 场景自己的时钟（秒）：呼吸、闪烁等周期动画用它
   private time = 0
   // 全图包围球半径（以星图中心为球心）
-  private mapRadius = LAYOUT.homeStarRadius
+  private mapRadius = LAYOUT.mapMinRadius
   private editMode = false
   private dropClusterId: number | null = null
   private hover: Pick = null
@@ -274,36 +273,33 @@ export class StarScene {
   setData(data: SceneData): void {
     this.clearObjects()
 
-    // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动。
-    // 星团热度 = 里面各星球折算到现在的热度之和；主色只由分类 id 决定
+    // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动；主色只由分类 id 决定
     const layouts = data.categories.map(category => {
       const sites = data.websites
         .filter(site => site.categoryId === category.id)
         .sort((a, b) => b.sortOrder - a.sortOrder)
-      return {
-        category,
-        sites,
-        rings: packRings(sites.length),
-        radius: clusterRadius(sites.length),
-        heat: sites.reduce((sum, site) => sum + decayHeat(site.heat, site.heatAt, data.now), 0),
-        accent: accentForCategory(category.id)
-      }
+      return { category, sites, rings: packRings(sites.length), accent: accentForCategory(category.id) }
     })
-    const specs: ClusterSpec[] = layouts.map(layout => ({
-      id: layout.category.id,
-      radius: layout.radius,
-      heat: layout.heat,
-      sortOrder: layout.category.sortOrder,
-      planetCount: layout.sites.length,
-      visible: layout.category.visible
-    }))
+    // 星团的半径与热度（各星球折算到现在的热度之和）由 core 的纯函数算，输出顺序与输入一致
+    const specs = clusterSpecsFrom(
+      layouts.map(layout => ({
+        id: layout.category.id,
+        sortOrder: layout.category.sortOrder,
+        visible: layout.category.visible,
+        sites: layout.sites
+      })),
+      data.now
+    )
     const placementById = new Map(layoutStarMap(specs).map(placement => [placement.id, placement] as const))
-    // 航线的热度占比 = 该星团热度 ÷ 最热星团热度；全都没有热度时（maxHeat 为 0）一律取 0
+    // 航线的热度占比 = 该星团热度 ÷ 最热星团热度（全部分类里最热的那个，含隐藏的）；
+    // 全都没有热度时（maxHeat 为 0）一律取 0
     const maxHeat = Math.max(0, ...specs.map(spec => spec.heat))
 
     this.createHomeStar()
 
-    layouts.forEach(layout => {
+    layouts.forEach((layout, index) => {
+      // specs 与 layouts 一一对应（clusterSpecsFrom 保持输入顺序）
+      const spec = specs[index]
       const placement = placementById.get(layout.category.id)
       // 一定找得到：落位就是按这些分类算出来的
       if (!placement) return
@@ -335,7 +331,7 @@ export class StarScene {
       })
       this.disposables.push(nebulaMaterial)
       const nebula = new THREE.Sprite(nebulaMaterial)
-      nebula.scale.setScalar(layout.radius * 3.4)
+      nebula.scale.setScalar(spec.radius * 3.4)
       group.add(nebula)
 
       // 星团核心：半径随星球数变大
@@ -366,7 +362,7 @@ export class StarScene {
 
       // 星团名称
       const label = createLabelSprite(layout.category.name, this.disposables)
-      label.position.set(0, 1.2, -(layout.radius + 1.6))
+      label.position.set(0, 1.2, -(spec.radius + 1.6))
       group.add(label)
 
       // 轨道
@@ -408,7 +404,7 @@ export class StarScene {
         const routeMaterial = new THREE.LineBasicMaterial({
           color: accent,
           transparent: true,
-          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * (maxHeat > 0 ? layout.heat / maxHeat : 0)
+          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * heatShare(spec.heat, maxHeat)
         })
         this.disposables.push(routeGeometry, routeMaterial)
         this.rootGroup.add(new THREE.Line(routeGeometry, routeMaterial))
@@ -423,7 +419,7 @@ export class StarScene {
         coreRadius: baseCoreRadius,
         center,
         axis,
-        radius: layout.radius,
+        radius: spec.radius,
         orbitRadius: layout.rings.length === 0 ? 0 : RING_BASE + (layout.rings.length - 1) * RING_GAP,
         rank: placement.rank,
         accent
