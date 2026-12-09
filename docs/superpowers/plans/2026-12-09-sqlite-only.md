@@ -19,6 +19,7 @@
 - 不改用户本地的 `.env`（它不在 git 里），不改 `depends/searxng/settings.yml`。
 - 冒烟测试不得读写本机真实的 `backend/db_data/my_navi.sqlite3`，不得覆盖镜像标签 `docker.sihanfu.cn:15999/mynavi-api:latest`。
 - 不碰本机上别的项目的容器（`dev-postgres`、`dev-redis`、`pgadmin`）。
+- Task S2 只允许创建并删除它自己起的一次性容器 `mynavi-migrate-test-pg`（只绑 `127.0.0.1:55432`）；迁移脚本和文档里不得出现真实密码；不读写用户真实的 `backend/db_data/my_navi.sqlite3*`；不启动后端服务（需要表结构时用 Tortoise 的离线脚本生成）。
 - 代码注释和提交信息用中文。
 
 ## Review Focus
@@ -165,4 +166,57 @@ git status --short          # 预期只有本任务要提交的改动（frontend
 ```bash
 git add -A -- docker-compose.yml docker-compose.postgres.yml .dockerignore .gitignore env.template README.md
 git commit -m "Docker 编排与文档清理 PostgreSQL，只保留 SQLite 部署"
+```
+
+---
+
+### Task S2: PostgreSQL → SQLite 数据迁移脚本
+
+用户 2026-12-09 追加：旧的 PostgreSQL 部署里还有数据，希望能直接迁进 SQLite。
+
+**Files:**
+- Create: `backend/scripts/migrate_from_postgres.py`
+- Modify: `README.md`（「更新日志」里的迁移说明）
+
+**Interfaces:**
+- 用法：`cd backend && uv run python scripts/migrate_from_postgres.py [--pg-dsn DSN] [--sqlite PATH] [--icons-from DIR] [--verbose] [--apply]`。DSN 也可以由环境变量 `MYNAVI_PG_DSN` 提供（推荐，密码不进命令历史）；两处都没有就报错退出。
+- 默认只演练（dry-run）：连源库、算出将插入 / 跳过 / 映射的数量并打印，不写目标库。加 `--apply` 才写。
+- Produces：把源库 `users`、`categories`、`websites` 三张表并入目标 SQLite；`refresh_tokens` 不迁移（迁移后重新登录）。
+- 脚本不得 import `app.config`（它在导入时读 `/root/.env`，普通用户读不到）。目标库默认路径与项目默认一致：`./db_data/my_navi.sqlite3`；时间按项目时区 `Asia/Shanghai` 处理（与 `db_config["timezone"]` 一致）。
+
+- [ ] **Step 1: 读源库** — 用 `asyncpg`（已是依赖）按表名 `SELECT *`，只取已知列，缺的列取默认值（`heat` 为 0、`heat_at` 为 NULL）。时间列（PostgreSQL 里带时区）换成上海的不带时区时间，写法与项目一致（`YYYY-MM-DD HH:MM:SS.ffffff`）。
+- [ ] **Step 2: 合并规则** — 全部在一个事务里，任何一步出错就回滚，目标库保持原样：
+  - `users`：按 `username` 匹配。目标里已有同名用户 → 旧 id 映射到现有 id，保留目标里的账号与密码；没有 → 插入，原 id 空着就沿用，被占用就重新分配。
+  - `categories`：按 `name` 匹配（应用里分类名全局唯一）。已有 → 映射；没有 → 插入，`created_user_id` 用映射后的用户 id，保留 `description`、`icon`、`sort_order`、`created_at`。
+  - `websites`：按「同一用户 + 同一 URL」匹配（比较前去掉末尾的斜杠）。已有 → 跳过，保留目标里的版本；没有 → 插入，`category_id`、`owner_id` 用映射后的 id，其余字段原样带入。
+  - 每张表插入完，把 `sqlite_sequence` 抬到当前最大 id，保证之后新建的记录不撞 id。
+- [ ] **Step 3: 安全措施**
+  - 目标库里缺 `users` / `categories` / `websites` 表，或 `websites` 缺 `heat`、`heat_at` 列 → 提示「先启动一次后端再迁移」并退出，不写任何东西。
+  - `--apply` 时写之前先用 `sqlite3` 的 `Connection.backup()` 给目标库做一份在线备份：`db_data/backup/before_pg_migration_<时间>.sqlite3`（目录不存在就创建）。
+  - 结束时打印汇总：各表插入 / 跳过 / 映射的数量、备份文件路径。`--verbose` 时逐条列出插入了什么、跳过了什么。
+- [ ] **Step 4: `--icons-from DIR`（可选）** — 把这次插入的网站引用的图标文件从 `DIR` 拷到 `./icons/`，目标已存在的不覆盖；汇总里写明拷了几个、源目录里缺了几个。
+- [ ] **Step 5: 验证** — 用一次性的 PostgreSQL 容器，不碰本机其它容器：
+  - 起容器（镜像本机已有）：
+    ```bash
+    docker run -d --name mynavi-migrate-test-pg -e POSTGRES_USER=its_me -e POSTGRES_PASSWORD=migrate_test_pw -e POSTGRES_DB=my_navi -p 127.0.0.1:55432:5432 postgres:15-alpine
+    ```
+    DSN：`postgresql://its_me:migrate_test_pw@127.0.0.1:55432/my_navi`。
+  - 在容器里建旧库的三张表并插入样例数据，至少覆盖：两个用户、三个分类（其中一个的 `created_user` 是第二个用户）、六个网站。其中各有一条与目标库「同用户名」「同分类名」「同 URL（末尾多一个斜杠）」的记录；另有一个用户的 id 与目标库里现有用户的 id 相同但用户名不同（测 id 冲突）；一条网站带 `icon` 文件名，并在一个临时目录里放好对应文件。旧库的列与旧模型一致（`websites` 没有 `heat`、`heat_at`）。
+  - 目标库：用 `Tortoise.init` + `generate_schemas` 把当前模型建到 `db_data/migrate_test.sqlite3`。脚本放 /tmp，在 `backend/` 下用 `unshare -r -m sh -c 'mount -t tmpfs tmpfs /root && exec uv run python /tmp/<脚本>.py'` 跑（`app.config` 只能在里面导入），环境变量 `POSTGRES_SQLITE_DB_PATH=./db_data/migrate_test.sqlite3`。再手工插入一个用户、一个分类、一个网站作为「目标库已有数据」。
+  - 检查项（每项给出真实输出）：
+    1. dry-run 不改库：跑前跑后各表行数相同，打印的数量与预期一致。
+    2. `--apply` 之后：新用户 / 新分类 / 新网站的数量正确；三条「已存在」的都被跳过，且 id 映射到了已有记录（新网站的 `category_id`、`owner_id` 指向已有记录的 id）；id 冲突的用户拿到了新的 id；`created_at` 是不带时区的上海时间；热度是 0 / NULL；备份文件已生成。
+    3. 再跑一次 `--apply`：全部跳过，行数不变（幂等）。
+    4. `--icons-from` 把文件拷进了 `./icons/`，再跑一次不会覆盖。
+    5. 造一个缺热度列的目标库：脚本按 Step 3 退出，且不写任何东西。
+  - 清理：`docker rm -f mynavi-migrate-test-pg`（只删这一个容器）；删除 `db_data/migrate_test.sqlite3*`、`db_data/backup/before_pg_migration_*.sqlite3`、本次拷进 `./icons/` 的测试图标、/tmp 下的脚本；`git status` 里不应出现 `backend/icons/`、`backend/db_data/`、`backend/logs/` 下的文件。
+- [ ] **Step 6: 改 README** — 把「更新日志」里那条迁移说明扩成紧随其后的一小节，写清楚：
+  - 两种迁移方式：应用自带的「导出收藏 / 导入收藏」（不带账号，图标会重新下载）；本脚本（带账号与密码，保留顺序与时间；默认演练、`--apply` 才写、写之前自动备份；同名账号、同名分类、同 URL 的网站以 SQLite 里已有的为准）。
+  - 连到旧库的三种做法：① 服务器上临时给旧的 `db` 服务发布端口（旧编排里被注释掉的 `ports` 两行），再从本机开 SSH 隧道；② 在服务器上 `pg_dump` 导出，恢复到一个连得到的 PostgreSQL（比如本机的开发库）再迁移；③ 在服务器的 api 容器里执行脚本，DSN 写 `db:5432`。
+  - 命令示例里的密码一律用占位符。
+- [ ] **Step 7: Commit**
+
+```bash
+git add backend/scripts/migrate_from_postgres.py README.md
+git commit -m "只用 SQLite：加入 PostgreSQL → SQLite 迁移脚本"
 ```
