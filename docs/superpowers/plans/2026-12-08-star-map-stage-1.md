@@ -937,6 +937,7 @@ git commit -m "星图阶段1：屏幕空间拾取、点星团聚焦、编辑模�
 **Interfaces:**
 - Consumes: Task 5 的 `rankPlanets`、`assignOrbits`、`ringRadius`；Task 7 的 `proximity`、`timeScaleFor`、`spreadFor`、`orbitLineOpacityFor`、`iconOpacityFor`、`DILATION`。
 - Produces（`core/dilation.ts`）：`proximityForView(cameraDistance: number, clusterRadius: number, aspect: number): number` = `proximity(cameraDistance × min(1, aspect), clusterRadius)`。聚焦距离按较小的视场角算，竖屏时镜头离星团更远（宽高比 0.46 的手机竖屏约 7.5 倍星团半径，横屏是 3.45 倍）；不折算的话竖屏聚焦后接近度只有约 0.5，几乎没有时间膨胀。场景里一律用它，`aspect` 取画布宽 ÷ 高；横屏（`aspect ≥ 1`）时它与 `proximity` 相同。
+- 顺带收尾（Task 10 审查留下的两条，行为都不变）：(a) 场景里画环用的 `RING_BASE` / `RING_GAP`（`StarScene.ts` 顶部）是 `core/clusterOrbits.ts` 里 `ringRadius` 的副本；换成 `assignOrbits` / `ringRadius` 之后删掉副本，画出来的环与 `cluster.radius` 只剩一个来源。(b) `StarScene` 里「跳过隐藏星团」的判断散在约 8 处遍历里，收成一个入口（如生成器 `shownClusters()` / `shownPlanets()`），各遍历点只认它。
 - 星球的轨道分配改为按名次：`setData` 时对每个星团的星球先 `rankPlanets`（`now` 取 `SceneData.now`），再 `assignOrbits`。
 - 每帧对每个星团：`p = proximityForView(镜头到星团中心的距离, 星团半径, 画布宽高比)`；`timeScale = timeScaleFor(p)`，若悬停的是这个星团（没有悬停到具体星球）则再乘 `hoverClusterTimeScale`；`spread = spreadFor(p)`；轨道线不透明度、图标不透明度取对应函数值。
 - 悬停锁定的星球：自己的速度倍率用指数平滑降到 0，时间常数 `hoverLockSeconds`；不再是悬停目标后恢复到所在星团的倍率。
