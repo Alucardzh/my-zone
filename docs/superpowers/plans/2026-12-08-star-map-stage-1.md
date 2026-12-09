@@ -23,6 +23,14 @@
 - 验证命令：`cd frontend && npm test`（全部单测）、`npm run type-check`、`npm run build`。
 - 与设计文档的两处差异（已在文档里更新）：星团理想半径为 `R_min + 14 × √名次`，与分类总数无关；松弛分「带弹簧 120 次 + 只推开 60 次」两段。另外惯性的每秒保留量从 65% 改为 2%——按 65% 算，快速甩一下镜头会多滑 400°。
 - 数据库只有 SQLite（用户 2026-12-09 决定放弃 PostgreSQL）。清理工作由 `docs/superpowers/plans/2026-12-09-sqlite-only.md` 负责，在 Task 0 之后、Task 1 之前执行；本计划不做任何 PostgreSQL 相关的验证或兼容。
+- **起停服务的规矩（违反会登出用户的桌面）。** 普通用户读不到 `/root/.env`，本机起后端只能这样起，并且必须用 `setsid` 记下进程组：
+  ```bash
+  cd backend; export POSTGRES_SQLITE_DB_PATH=./db_data/starmap_dev.sqlite3 SUPERADMIN_NAME=starmap_test SUPERADMIN_PASSWORD=starmap_test_pw JWT_SECRET_KEY=starmap_test_secret RATE_LIMIT_DEFAULT_LIMIT=2000 RATE_LIMIT_LOGIN_LIMIT=100
+  setsid unshare -r -m sh -c 'mount -t tmpfs tmpfs /root && exec uv run python -m app.main' > /tmp/<任务名>-backend.log 2>&1 &
+  echo $! > /tmp/<任务名>-backend.pid
+  ```
+  停后端只结束这一个进程组：`kill -- -$(cat /tmp/<任务名>-backend.pid)`，等 3 秒仍在监听再 `kill -9 -- -$(cat …pid)`。`npm run dev` 同理（`setsid npm run dev > /tmp/<任务名>-vite.log 2>&1 &`）。**禁止**按父进程或命令行模式杀进程：`kill <pid> <它的 ppid>`、`pkill -f`、`killall`、`killall5` 都不行。原因：工具调用的 shell 退出后，后台进程会被过继给桌面的 `systemd --user`；先杀了父进程再去杀「子进程的父进程」，杀到的就是它，用户的整个桌面会话会被登出（2026-12-09 发生过两次）。离线脚本只要 import `app.config`，也要包一层 `unshare -r -m`。
+- 每次启动后端都会在 `backend/db_data/backup/` 生成一个热备份。启动前记下文件数，结束时只删本次新增的；`db_data/` 下的临时库一律用 `starmap_` 前缀，结束时连同 `-wal`、`-shm` 一起删除。
 
 ## Review Focus
 
@@ -158,7 +166,7 @@ rm -f db_data/starmap_dev.sqlite3*
 export POSTGRES_SQLITE_DB_PATH=./db_data/starmap_dev.sqlite3 \
        SUPERADMIN_NAME=starmap_test SUPERADMIN_PASSWORD=starmap_test_pw JWT_SECRET_KEY=starmap_test_secret \
        RATE_LIMIT_DEFAULT_LIMIT=2000 RATE_LIMIT_LOGIN_LIMIT=100
-uv run python -m app.main               # 后台运行，监听 8000
+# 按 Global Constraints「起停服务的规矩」用 setsid 起后端（后台运行，监听 8000），PID 记到 /tmp/t2-backend.pid
 curl -s http://127.0.0.1:8000/health    # {"status":"ok"}
 ```
 
