@@ -611,14 +611,14 @@ git commit -m "星图阶段1：时间膨胀、球坐标、屏幕拾取与标注�
 
 **Files:**
 - Create: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`scene/StarScene.ts`、`scene/assets.ts`、`scene/cameraAdapter.ts`、`starmap.d.ts`（`window.__starmap` 的类型声明，只给开发钩子用）
-- Modify: `frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `frontend/src/components/galaxy/GalaxyView.vue`、`settings.ts`（`PICKING` 加 `orbitSamplePoints`）
 
 **Interfaces:**
 - Consumes: `vec.ts`、`spherical.ts`、`CAMERA`、`decayHeat`、`Pick`、`PlanetScreen`、`ClusterScreen`。
 - Produces（`core/cameraRig.ts`）：
   - `interface CameraState { target: Vec3; azimuth: number; polar: number; distance: number }`
   - `interface CameraRigBounds { overviewDistance: number; mapRadius: number }`
-  - `class CameraRig`：`constructor(bounds: CameraRigBounds)`；`setBounds(bounds)`；`setLens(fovRad: number, aspect: number)`；`current(): CameraState`（平滑后的当前值）；`goal(): CameraState`；`overviewState(): CameraState`（看原点、默认方位角与极角、`overviewDistance`）；`zoomRatio(): number`；`jumpTo(state: Partial<CameraState>)`（立即跳转，缺的字段沿用当前值）；`flyTo(state: Partial<CameraState>, seconds = CAMERA.flightSeconds)`（缺的字段沿用当时的目标值；easeInOutCubic；方位角走最短弧）；`cancelFlight()`（目标值设为当前值）；`isFlying()`；`pan(dxPx, dyPx)`；`zoom(factor, cursorNdcX = 0, cursorNdcY = 0)`；`update(dt)`。
+  - `class CameraRig`：`constructor(bounds: CameraRigBounds)`；`setBounds(bounds)`；`setLens(fovRad: number, aspect: number)`；`current(): CameraState`（平滑后的当前值）；`goal(): CameraState`；`overviewState(): CameraState`（看原点、默认方位角与极角、`overviewDistance`）；`zoomRatio(): number`；`isAtOverview(): boolean`（目标值是否就是当前的全景状态，方位角差 2π 的整数倍也算）；`jumpTo(state: Partial<CameraState>)`（立即跳转，缺的字段沿用当前值）；`flyTo(state: Partial<CameraState>, seconds = CAMERA.flightSeconds)`（缺的字段沿用当时的目标值；easeInOutCubic；方位角走最短弧）；`cancelFlight()`（目标值设为当前值）；`isFlying()`；`pan(dxPx, dyPx)`；`zoom(factor, cursorNdcX = 0, cursorNdcY = 0)`；`update(dt)`。
   - `pan`：目标点减去「镜头右方向 × dx」、加上「镜头上方向 × dy」，再乘 `距离 × panFactor`；镜头右方向 = `(sin a, 0, −cos a)`，上方向 = `(−cos p·cos a, sin p, −cos p·sin a)`。目标点长度超过 `mapRadius × targetLimit` 时缩回到边界。
   - `zoom`：`新距离 = clamp(目标距离 × factor, minDistance, overviewDistance × maxDistanceFactor)`；设实际比例 `k = 新距离 ÷ 原目标距离`，目标点加上 `(右方向 × cursorNdcX × halfW + 上方向 × cursorNdcY × halfH) × (1 − k)`，其中 `halfH = 原目标距离 × tan(fov / 2)`、`halfW = halfH × aspect`；然后同样限制在包围球内。
   - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。平滑只用于用户操作（环绕、平移、缩放）与取消飞行之后；**飞行期间 `current` 直接取缓动路径上的值，不经平滑**（否则到达后还会拖一段尾巴，「规定时长后到达目标」的测试不成立），飞行结束时 `current` 与目标值相等。`pan` / `zoom` 只在**飞行进行中**才取消飞行（目标值设为当前值）再叠加本次操作；没在飞行时直接在目标值上累加——否则同一帧里连续的滚轮、连续的 pointermove 会互相覆盖，只剩最后一次生效。
@@ -861,7 +861,7 @@ git commit -m "星图阶段1：星团改为三维星图布局，加入主星与�
   - 右键菜单：按右键时的拾取结果，星球菜单或星团菜单。
   - 编辑模式拖星球（设计文档 §5.10）：超过阈值后 `beginPlanetDrag`；移动时 `dragPlanetTo(id, 指针 NDC)`，目标星团 = `screenPoints().clusters`（排除它自己所在的星团）里离指针不超过 `dropTargetPx` 的最近者，调用 `setDropTarget`；松开后用现有的 `applyDrop` 提交，再 `endDrag`。
 
-- [ ] **Step 1: 实现 `StarScene` 的四个拖拽方法和 `screenPoints` 的星团半径**（轨道盘在屏幕上的半径取「核心到最外环上 8 个采样点的屏幕距离」的最大值）。
+- [ ] **Step 1: 实现 `StarScene` 的四个拖拽方法和 `screenPoints` 的星团半径**（轨道盘在屏幕上的半径取「核心到最外环上 8 个采样点的屏幕距离」的最大值）。镜头贴近轨道面时，刚好在镜头前方的采样点会投影到画面外很远，算出的半径有几千像素、等于整屏命中——要排除这类采样点（例如视图深度小于核心视图深度的一定比例、或投影落在视口外的），并给半径封顶；浏览器检查里加一条「镜头贴近某个星团的轨道面时，点画面空白处不会误聚焦它」。
 - [ ] **Step 2: 改写 `GalaxyView.vue` 的拾取、点击、右键、编辑拖拽**
 - [ ] **Step 3: 通过** — `npm test`、`npm run type-check`。
 - [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
