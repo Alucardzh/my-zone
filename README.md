@@ -271,7 +271,70 @@ proxies:
 
 ### 未发布
 - ✅ 数据库仅支持 SQLite，移除 PostgreSQL 部署方式与独立的 PostgreSQL 编排文件
-- ⚠️ 迁移说明：之前用 PostgreSQL 的部署，升级前先用「导出收藏」导出数据，再在 SQLite 环境里「导入收藏」；旧数据不会被删除，只是不再被读取。
+- ⚠️ 迁移说明：之前用 PostgreSQL 的部署，升级前先用「导出收藏」导出数据，再在 SQLite 环境里「导入收藏」；旧数据不会被删除，只是不再被读取。想把账号也一起搬过来，用下面的迁移脚本。
+
+#### 从 PostgreSQL 迁移旧数据
+
+两种方式，选一种即可：
+
+- **应用自带的「导出收藏 / 导入收藏」**：在旧部署里导出，到新部署里导入。不带账号，图标会重新下载。
+- **迁移脚本 `backend/scripts/migrate_from_postgres.py`**：直接读旧库，把 `users`、`categories`、`websites` 三张表并入 SQLite，带账号与密码，保留顺序与时间；登录状态不迁移，迁移后重新登录。默认只演练，加 `--apply` 才写，写之前自动备份。它是并入而不是覆盖：同名账号、同名分类、同 URL 的网站以 SQLite 里已有的为准。
+
+脚本在哪个目录下运行，写入的就是那里的 `db_data/my_navi.sqlite3`（必须是新版后端启动过一次的库；`.env` 里改过 `POSTGRES_SQLITE_DB_PATH` 的话，用 `--sqlite` 指过去）。下面的命令都在新部署的 `backend/` 下执行，`<…>` 换成自己的值。
+
+**1. 连到旧库**（三选一，目的是拿到一个 DSN。用户名、库名、密码就是旧 `.env` 里的 `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`）
+
+- **服务器上临时发布端口，本机开 SSH 隧道**：适合先在本机把数据迁好，再把 `backend/db_data/` 部署上去。升级前的编排文件里，`db` 服务的 `ports` 两行是注释掉的，取消注释并只绑本机，不要把数据库暴露到公网：
+
+  ```yaml
+      ports:
+        - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+  ```
+
+  ```bash
+  docker-compose --profile postgres up -d db        # 服务器上，让端口生效
+  ssh -N -L 15432:127.0.0.1:5432 用户名@服务器地址     # 本机
+  ```
+
+  迁完把这两行重新注释掉。DSN 里的主机和端口写 `127.0.0.1:15432`。
+- **`pg_dump` 导出，恢复到一个连得到的 PostgreSQL**（比如本机的开发库）再迁移：
+
+  ```bash
+  docker-compose --profile postgres exec -T db pg_dump -U <数据库用户名> <数据库名> > my_navi.sql   # 服务器上导出
+  psql -h <主机> -U <用户名> -d <空库> -f my_navi.sql                                              # 恢复
+  ```
+
+  DSN 指向恢复后的那个库。
+- **在服务器的 api 容器里执行**，主机写 `db`（旧编排里的数据库服务，端口 5432）。镜像里已经带了脚本要用的依赖，直接用它的 Python：
+
+  ```bash
+  docker-compose exec -e MYNAVI_PG_DSN='postgresql://<数据库用户名>:<数据库密码>@db:5432/<数据库名>' \
+    api /root/.venv/bin/python scripts/migrate_from_postgres.py --apply
+  ```
+
+  去掉 `--apply` 就是演练。
+
+三种做法都要求旧的 PostgreSQL 能连得上：旧部署还在运行，或者用原来的数据目录 `depends/pgdata/` 重新启动。
+
+**2. 演练**（只算不写，打印每张表会插入、跳过、映射多少行）
+
+```bash
+export MYNAVI_PG_DSN='postgresql://<数据库用户名>:<数据库密码>@<主机>:<端口>/<数据库名>'
+uv run python scripts/migrate_from_postgres.py
+```
+
+密码放在环境变量里，不会进命令历史（也可以用 `--pg-dsn` 传）。密码里有 `@ : / ? # %` 这类字符时要写成 URL 编码，例如 `@` 写成 `%40`。
+
+**3. 正式迁移**
+
+```bash
+uv run python scripts/migrate_from_postgres.py --apply
+```
+
+- 写入在一个事务里完成，出错会整体回滚；写之前目标库自动备份到 `db_data/backup/before_pg_migration_<时间>.sqlite3`。
+- 可以重复执行，已经迁过的会跳过。
+- 网站图标存在旧部署的 `backend/icons/` 里。加 `--icons-from <旧的 icons 目录>`，会把这次迁入的网站用到的图标拷到 `./icons/`，已有的不覆盖。
+- 加 `--verbose` 逐条列出插入了什么、跳过了什么。
 
 ### v1.0.0
 - ✅ 基础网站导航功能
