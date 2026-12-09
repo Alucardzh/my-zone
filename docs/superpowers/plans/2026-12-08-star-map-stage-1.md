@@ -365,7 +365,7 @@ git commit -m "星图阶段1：向量工具与星团内轨道分配"
 - Produces: `hashUnit(seed: number, salt: number): number`（`[0, 1)`，确定性）；`clusterDirection(id: number): Vec3`（单位向量）；
   - `interface ClusterSpec { id: number; radius: number; heat: number; sortOrder: number; planetCount: number; visible: boolean }`
   - `interface ClusterPlacement { id: number; position: Vec3; direction: Vec3; rank: number; idealRadius: number }`
-  - `rankClusters(clusters: ClusterSpec[]): ClusterSpec[]`（新数组；热度降序，并列时 `sortOrder` 降序、`planetCount` 降序、`id` 升序）
+  - `rankClusters(clusters: ClusterSpec[]): ClusterSpec[]`（新数组；热度降序，并列时 `sortOrder` 降序、`planetCount` 降序、`id` 升序；直接按给定的 `heat` 排序——调用方（Task 10）负责传入折算后的热度，布局模块自己不做折算）
   - `layoutStarMap(clusters: ClusterSpec[]): ClusterPlacement[]`（顺序与 `rankClusters` 一致；空输入返回 `[]`）。`direction` 是原点指向该星团的单位向量，`visible` 不参与任何计算。
 
 - [ ] **Step 1: 写失败的测试**
@@ -421,7 +421,8 @@ it('隐藏星团照样占位：改可见性不改变任何位置', () => {
 it('方向只由 id 决定，热度只改变远近', () => {
   const a = layoutStarMap([spec(5, 4, 100), spec(9, 4, 0)])
   const b = layoutStarMap([spec(5, 4, 0), spec(9, 4, 100)])
-  expect(vecNormalize(byId(b, 5).position)).toEqual(vecNormalize(byId(a, 5).position))
+  const da = vecNormalize(byId(a, 5).position); const db = vecNormalize(byId(b, 5).position)
+  expect(db.x).toBeCloseTo(da.x, 9); expect(db.y).toBeCloseTo(da.y, 9); expect(db.z).toBeCloseTo(da.z, 9)
   expect(vecLength(byId(b, 5).position)).toBeGreaterThan(vecLength(byId(a, 5).position))
 })
 it('rankClusters：热度降序，并列时 sort_order 降序、星球数降序、id 升序', () => {
@@ -460,6 +461,10 @@ direction = vecNormalize(position)；返回排好序的 ClusterPlacement
   带弹簧时：每个 pos[i] += (锚点_i − pos[i]) × relaxSpring
 ```
 
+`i`、`j` 按顺序**就地更新**：推开一对后立刻写回位置，后面的 pair 用更新后的位置算；`dist` 为 0 时推开量为 `minD / 2 × relaxPush`。
+
+控制者离线核算的参考值（不是测试断言，实现后可自行核对）：与预览页一致的 20 个星团（热度全为 0，按 id 排名）`R_min = 19.5`，松弛后各星团到原点的距离在 19.337–80.525 之间，最小的两两余量约为 0（1 号与 2 号相切）；加入第 21 个星团（半径 8.4）后其余 20 个位置逐位不变。
+
 - [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
 - [ ] **Step 5: Commit**
 
@@ -486,7 +491,7 @@ git commit -m "星图阶段1：确定性哈希、星团方向与星图布局"
   - `dilation.ts`：`smoothstep(edge0, edge1, x)`、`proximity(cameraDistance, clusterRadius)`（`1 − smoothstep(3, 12, 距离 ÷ 半径)`）、`timeScaleFor(p)`（`1 → 0.04` 线性）、`spreadFor(p)`（`0.75 → 1`）、`orbitLineOpacityFor(p)`（`0 → 0.22`）、`iconOpacityFor(p)`（`0.5 → 1`）
   - `spherical.ts`：`interface Spherical { azimuth: number; polar: number }`（极角从 +Y 量起；镜头位置 = 目标点 + 距离 × `(sin p·cos a, cos p, sin p·sin a)`）、`sphericalFromDirection(dir: Vec3): Spherical`、`directionFromSpherical(s: Spherical): Vec3`、`shortestAngleDelta(from, to)`（落在 `(−π, π]`）、`clampPolar(polar)`（限制到 `CAMERA.polarMinDeg`–`polarMaxDeg`）
   - `picking.ts`：`interface ScreenPoint { x: number; y: number; depth: number }`、`interface PlanetScreen extends ScreenPoint { id: number; radius: number }`、`interface ClusterScreen extends ScreenPoint { id: number; radius: number }`、`type Pick = { kind: 'planet'; id: number } | { kind: 'cluster'; id: number } | null`、`pickAt(px, py, planets: PlanetScreen[], clusters: ClusterScreen[]): Pick`、`interface PressedTarget { pick: Pick; object: { x: number; y: number } }`、`resolveClick(pressed: PressedTarget | null, pointerUp: { x: number; y: number }, objectNow: { x: number; y: number } | null, thresholdPx = PICKING.dragThresholdPx): Pick | null`
-  - `labelLayout.ts`：`interface LabelCandidate { key; x; y; width; height; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`、`interface Obstacle { x: number; y: number; radius: number }`、`interface LabelPlacement { key: string; visible: boolean }`、`placeLabels(candidates: LabelCandidate[], obstacles: Obstacle[], viewport: { width: number; height: number }, padding = LABELS.padding): LabelPlacement[]`（输出顺序即放置顺序：`forced` 最先，其余按 `priority` 降序、同分保持输入顺序）
+  - `labelLayout.ts`：`interface LabelCandidate { key; x; y; width; height; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`、`interface Obstacle { x: number; y: number; radius: number }`、`interface LabelPlacement { key: string; visible: boolean }`、`placeLabels(candidates: LabelCandidate[], obstacles: Obstacle[], viewport: { width: number; height: number }, padding = LABELS.padding): LabelPlacement[]`（输出顺序即放置顺序：`forced` 最先，其余按 `priority` 降序、同分保持输入顺序；`x, y` 是标注矩形的**中心**，矩形为 `[x − width/2, x + width/2] × [y − height/2, y + height/2]`）
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -584,7 +589,8 @@ it('没有候选返回空数组', () => expect(placeLabels([], [], VP)).toEqual(
 - [ ] **Step 3: 实现**
   - `pickAt`：星球命中条件 `距离 ≤ max(radius × planetScale + planetPadPx, planetMinPx)`，多个命中取屏幕距离最小者，并列取 `depth` 小者；没有星球命中再看星团：`到核心的距离 ≤ clusterCorePx` 或 `≤ 轨道盘半径`，取到核心最近者。
   - `resolveClick`：按下记录为空、目标已不存在、指针位移 > 阈值、目标位移 > 阈值，任一成立返回 `null`，否则返回 `pressed.pick`。
-  - `placeLabels`：按上述顺序放置；标注矩形四周留 `padding`，与已放置的矩形或任一障碍圆相交则 `visible = false`；矩形完全在视口外也 `false`。
+  - `placeLabels`：按上述顺序放置；标注矩形四周留 `padding`，与已放置的矩形或任一障碍圆相交则 `visible = false`；矩形完全在视口外也 `false`。`forced` 的候选例外：只要矩形不完全在视口外就 `visible = true`，与谁重叠都不管；而且它的矩形不算「已放置」——只保证自己显示，不会让别的候选被隐藏（测试「forced 的一定显示」要求两者都显示）。
+  - `proximity`：半径为 0 时不产生 NaN——距离大于 0 时接近度为 0，距离也为 0 时同样取 0。
 - [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
 - [ ] **Step 5: Commit**
 
@@ -611,7 +617,7 @@ git commit -m "星图阶段1：时间膨胀、球坐标、屏幕拾取与标注�
   - `class CameraRig`：`constructor(bounds: CameraRigBounds)`；`setBounds(bounds)`；`setLens(fovRad: number, aspect: number)`；`current(): CameraState`（平滑后的当前值）；`goal(): CameraState`；`overviewState(): CameraState`（看原点、默认方位角与极角、`overviewDistance`）；`zoomRatio(): number`；`jumpTo(state: Partial<CameraState>)`（立即跳转，缺的字段沿用当前值）；`flyTo(state: Partial<CameraState>, seconds = CAMERA.flightSeconds)`（缺的字段沿用当时的目标值；easeInOutCubic；方位角走最短弧）；`cancelFlight()`（目标值设为当前值）；`isFlying()`；`pan(dxPx, dyPx)`；`zoom(factor, cursorNdcX = 0, cursorNdcY = 0)`；`update(dt)`。
   - `pan`：目标点减去「镜头右方向 × dx」、加上「镜头上方向 × dy」，再乘 `距离 × panFactor`；镜头右方向 = `(sin a, 0, −cos a)`，上方向 = `(−cos p·cos a, sin p, −cos p·sin a)`。目标点长度超过 `mapRadius × targetLimit` 时缩回到边界。
   - `zoom`：`新距离 = clamp(目标距离 × factor, minDistance, overviewDistance × maxDistanceFactor)`；设实际比例 `k = 新距离 ÷ 原目标距离`，目标点加上 `(右方向 × cursorNdcX × halfW + 上方向 × cursorNdcY × halfH) × (1 − k)`，其中 `halfH = 原目标距离 × tan(fov / 2)`、`halfW = halfH × aspect`；然后同样限制在包围球内。
-  - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。
+  - 平滑：每帧向目标值按 `1 − exp(−smoothRate × dt)` 逼近。平滑只用于用户操作（环绕、平移、缩放）与取消飞行之后；**飞行期间 `current` 直接取缓动路径上的值，不经平滑**（否则到达后还会拖一段尾巴，「规定时长后到达目标」的测试不成立），飞行结束时 `current` 与目标值相等。
 - Produces（`scene/cameraAdapter.ts`）：`applyCameraState(camera: THREE.PerspectiveCamera, state: CameraState): void`（位置 = 目标点 + 距离 × `directionFromSpherical`，再 `lookAt` 目标点；`camera.up` 固定为 `(0, 1, 0)`）。
 - Produces（`scene/StarScene.ts`）：
   - `interface SceneCategory { id: number; name: string; sortOrder: number; visible: boolean }`、`interface SceneWebsite { id: number; categoryId: number; name: string; icon?: string; sortOrder: number; heat: number; heatAt: number | null; status: ConnectionStatus }`、`interface SceneData { categories: SceneCategory[]; websites: SceneWebsite[]; now: number }`
