@@ -280,7 +280,7 @@ proxies:
 - **应用自带的「导出收藏 / 导入收藏」**：在旧部署里导出，到新部署里导入。不带账号，图标会重新下载。
 - **迁移脚本 `backend/scripts/migrate_from_postgres.py`**：直接读旧库，把 `users`、`categories`、`websites` 三张表并入 SQLite，带账号与密码，保留顺序与时间；登录状态不迁移，迁移后重新登录。默认只演练，加 `--apply` 才写，写之前自动备份。它是并入而不是覆盖：同名账号、同名分类、同 URL 的网站以 SQLite 里已有的为准。
 
-脚本在哪个目录下运行，写入的就是那里的 `db_data/my_navi.sqlite3`（必须是新版后端启动过一次的库；`.env` 里改过 `POSTGRES_SQLITE_DB_PATH` 的话，用 `--sqlite` 指过去）。下面的命令都在新部署的 `backend/` 下执行，`<…>` 换成自己的值。
+目标库必须是新版后端启动过一次的库。脚本按这个顺序找它：`--sqlite` 指定的路径 → 环境变量 `POSTGRES_SQLITE_DB_PATH` → 当前目录下的 `db_data/my_navi.sqlite3`。脚本读的是进程的环境变量，不读 `.env`，`uv run` 也不会替它加载 `.env`：所以只在 `.env` 里改过这个变量的话，在本机的 `backend/` 下运行时仍然要带 `--sqlite`，或者先在 shell 里 `export` 它。下面的命令都在 `backend/` 下执行，`<…>` 换成自己的值。
 
 **1. 连到旧库**（三选一，目的是拿到一个 DSN。用户名、库名、密码就是旧 `.env` 里的 `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`）
 
@@ -288,7 +288,7 @@ proxies:
 
   ```yaml
       ports:
-        - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+        - "127.0.0.1:5432:5432"
   ```
 
   ```bash
@@ -296,7 +296,7 @@ proxies:
   ssh -N -L 15432:127.0.0.1:5432 用户名@服务器地址     # 本机
   ```
 
-  迁完把这两行重新注释掉。DSN 里的主机和端口写 `127.0.0.1:15432`。
+  迁完把这两行重新注释掉。DSN 里的主机和端口写 `127.0.0.1:15432`。服务器上 5432 被别的数据库占着的话，把上面那一行里主机侧的端口（第二个数字）改成别的，SSH 隧道那一行里 `127.0.0.1:` 后面的端口跟着改成一样的。
 - **`pg_dump` 导出，恢复到一个连得到的 PostgreSQL**（比如本机的开发库）再迁移：
 
   ```bash
@@ -305,25 +305,32 @@ proxies:
   ```
 
   DSN 指向恢复后的那个库。
-- **在服务器的 api 容器里执行**，主机写 `db`（旧编排里的数据库服务，端口 5432）。镜像里已经带了脚本要用的依赖，直接用它的 Python：
+- **在服务器的 api 容器里执行**，主机写 `db`（旧编排里的数据库服务，端口 5432）。镜像里已经带了脚本要用的依赖，直接用它的 Python（仓库的 Dockerfile 从第一个提交起就把它装在 `/root/.venv` 里；2026-11-16 的 `854742a` 之后构建的镜像改按锁文件安装，依赖版本更固定）。DSN 先存进一个只有自己能读的文件，再用命令替换传进去。这样它不进 shell 历史；迁移跑着的这段时间里它出现在 `docker-compose` 进程的参数里（`ps` 能看到），跑完就没有了：
 
   ```bash
-  docker-compose exec -e MYNAVI_PG_DSN='postgresql://<数据库用户名>:<数据库密码>@db:5432/<数据库名>' \
-    api /root/.venv/bin/python scripts/migrate_from_postgres.py --apply
+  read -rs MYNAVI_PG_DSN     # 在服务器上、编排文件所在的目录执行：粘贴 DSN 后回车，屏幕不回显
+  (umask 077; printf '%s' "$MYNAVI_PG_DSN" > /tmp/my_navi_pg_dsn)
+  unset MYNAVI_PG_DSN
+  docker-compose exec -e MYNAVI_PG_DSN="$(cat /tmp/my_navi_pg_dsn)" \
+    api /root/.venv/bin/python scripts/migrate_from_postgres.py            # 先演练
+  docker-compose exec -e MYNAVI_PG_DSN="$(cat /tmp/my_navi_pg_dsn)" \
+    api /root/.venv/bin/python scripts/migrate_from_postgres.py --apply    # 确认无误再正式迁移
+  rm /tmp/my_navi_pg_dsn
   ```
 
-  去掉 `--apply` 就是演练。
+  编排文件里的 `env_file` 会把 `.env` 里的变量带进容器环境，`POSTGRES_SQLITE_DB_PATH` 在这里自动生效，不用另外传。如果提示找不到 `/root/.venv/bin/python`，说明这个镜像不是用仓库的 Dockerfile 构建的，改用前两种做法。
 
 三种做法都要求旧的 PostgreSQL 能连得上：旧部署还在运行，或者用原来的数据目录 `depends/pgdata/` 重新启动。
 
 **2. 演练**（只算不写，打印每张表会插入、跳过、映射多少行）
 
 ```bash
-export MYNAVI_PG_DSN='postgresql://<数据库用户名>:<数据库密码>@<主机>:<端口>/<数据库名>'
+read -rs MYNAVI_PG_DSN    # 粘贴 DSN 后回车：屏幕不回显，也不进 shell 历史
+export MYNAVI_PG_DSN
 uv run python scripts/migrate_from_postgres.py
 ```
 
-密码放在环境变量里，不会进命令历史（也可以用 `--pg-dsn` 传）。密码里有 `@ : / ? # %` 这类字符时要写成 URL 编码，例如 `@` 写成 `%40`。
+DSN 走环境变量时，密码不出现在命令行参数里；用 `read -rs` 读入是为了它也不进 shell 历史——`export MYNAVI_PG_DSN='…密码…'` 这种写法本身就会被记进历史。也可以用 `--pg-dsn` 传，那样密码在命令行参数里。密码里有 `@ / ? # %` 这类字符时要写成 URL 编码，例如 `@` 写成 `%40`（`:` 不用编码）。
 
 **3. 正式迁移**
 

@@ -8,7 +8,8 @@ refresh_tokens 不迁移——迁移后重新登录即可。
     uv run python scripts/migrate_from_postgres.py --pg-dsn <DSN>            # 演练：只算不写
     uv run python scripts/migrate_from_postgres.py --pg-dsn <DSN> --apply    # 正式迁移
 
-DSN 也可以放在环境变量 MYNAVI_PG_DSN 里（推荐：密码不进命令历史）。
+DSN 也可以放在环境变量 MYNAVI_PG_DSN 里（推荐：密码不出现在命令行参数里。
+注意 export MYNAVI_PG_DSN='…密码…' 这条命令本身会进 shell 历史，要避开就用 read -rs 读入再导出）。
 可选 --icons-from DIR：把这次插入的网站用到的图标文件从 DIR（旧部署的 icons 目录）拷到 ./icons/。
 
 合并规则（是「并入」不是「覆盖」，冲突时以 SQLite 里已有的为准）：
@@ -19,7 +20,8 @@ DSN 也可以放在环境变量 MYNAVI_PG_DSN 里（推荐：密码不进命令�
   没有 → 插入，category_id、owner_id 换成映射后的 id。
 
 这里不 import app.config：它导入时会读 /root/.env，普通用户读不到会抛 PermissionError。
-所以目标库路径、时区按项目约定直接写在下面，目标库用标准库 sqlite3 读写。
+时区按项目约定直接写在下面；目标库路径依次取 --sqlite、环境变量 POSTGRES_SQLITE_DB_PATH、
+./db_data/my_navi.sqlite3（只读进程环境，不读 .env 文件），目标库用标准库 sqlite3 读写。
 """
 
 import argparse
@@ -54,6 +56,8 @@ BACKUP_DIR_NAME = "backup"
 BACKUP_PREFIX = "before_pg_migration"
 # 源库 DSN 的环境变量名
 DSN_ENV = "MYNAVI_PG_DSN"
+# 目标库路径的环境变量名：与应用的 DatabaseSettings.sqlite_db_path 同名（它的 env_prefix 是 postgres_）
+SQLITE_PATH_ENV = "POSTGRES_SQLITE_DB_PATH"
 # 目标库被别的连接占着时最多等多少秒。应用的写事务都是毫秒级的，等不了太久就说明是别的情况，报错让人处理
 SQLITE_TIMEOUT_SECONDS = 10
 
@@ -124,15 +128,17 @@ def split_dsn(dsn: str) -> SplitResult | None:
     """把 DSN 当 URL 拆开；写得不规范时返回 None。
 
     asyncpg 只认 postgresql://用户:密码@主机:端口/库名 这种 URL。密码里有没做 URL 编码的
-    / ? # 时，真正的主机会被挤到「路径」「查询串」里去，拆出来的「主机」「端口」其实是密码的片段——
-    这种 DSN 既不能拿来显示，报错原文里也可能带着密码，一律按不可信处理。
+    / ? # 时，真正的主机会被挤到「路径」「查询串」里去，拆出来的「主机」「端口」其实是密码的片段；
+    密码里有 @ 时，这里的拆法（按最后一个 @ 切）又和 asyncpg（按第一个 @ 切）对不上——这里看着主机是对的，
+    asyncpg 解析出来的却是「密码的后半截@主机」，连接失败后给出的原因对不上号。
+    这些 DSN 既不能拿来显示，报错原文里也可能带着密码，一律按不可信处理。
     """
     if "://" not in dsn:
         return None
     rest = dsn.split("://", 1)[1]
     at = rest.rfind("@")
-    # 最后一个 @ 之前是「用户:密码」，里面不该出现 / ? #
-    if at >= 0 and any(ch in rest[:at] for ch in "/?#"):
+    # 最后一个 @ 之前是「用户:密码」，里面不该出现 / ? # @
+    if at >= 0 and any(ch in rest[:at] for ch in "/?#@"):
         return None
     try:
         parts = urlsplit(dsn)
@@ -379,7 +385,6 @@ class TableStats:
 class Plan:
     """合并方案：演练和 --apply 算出来的是同一份"""
 
-    source_counts: dict[str, int]
     rows: dict[str, list[Row]] = field(default_factory=dict)  # 表名 → 要插入的行
     stats: dict[str, TableStats] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)  # --verbose 时逐条输出
@@ -393,7 +398,6 @@ def build_plan(source: Mapping[str, list[Row]], state: TargetState) -> Plan:
     同用户同 URL 的网站只有第一行会被插入。
     """
     plan = Plan(
-        source_counts={table: len(source[table]) for table, _ in TABLES},
         rows={table: [] for table, _ in TABLES},
         stats={table: TableStats() for table, _ in TABLES},
     )
@@ -448,17 +452,27 @@ def build_plan(source: Mapping[str, list[Row]], state: TargetState) -> Plan:
         category_ids[row["id"]] = new_row["id"]
         state.category_id_by_name[row["name"]] = new_row["id"]
 
+    # 本次方案里刚插入的网站：撞上它们说明是源库里自己有重复，不是目标库里早就有
+    inserted_keys: set[tuple[int, str]] = set()
     for row in source["websites"]:
         owner_id = user_ids[row["owner_id"]]
         category_id = row["category_id"]
         key = (owner_id, normalize_url(row["url"]))
-        if key in state.website_id_by_key:
+        existing_id = state.website_id_by_key.get(key)
+        if existing_id is not None:
             plan.stats["websites"].skipped += 1
-            plan.notes.append(
-                f"[websites] 跳过 {row['name']}（{row['url']}）：目标库里该用户（id {owner_id}）"
-                f"已有去掉末尾斜杠后相同的 URL（网站 id {state.website_id_by_key[key]}），"
-                "保留目标库里的版本"
-            )
+            if key in inserted_keys:
+                # 旧库对「同一用户同 URL」没有唯一约束，这种重复是可能出现的；源库按 id 排序读出，先读到的那条 id 小
+                plan.notes.append(
+                    f"[websites] 跳过 {row['name']}（{row['url']}）：源库里前一条"
+                    f"（网站 id {existing_id}）是同一用户的同一个 URL，只保留 id 小的那条"
+                )
+            else:
+                plan.notes.append(
+                    f"[websites] 跳过 {row['name']}（{row['url']}）：目标库里该用户（id {owner_id}）"
+                    f"已有去掉末尾斜杠后相同的 URL（网站 id {existing_id}），"
+                    "保留目标库里的版本"
+                )
             continue
         new_row = insert(
             "websites",
@@ -471,6 +485,7 @@ def build_plan(source: Mapping[str, list[Row]], state: TargetState) -> Plan:
             state.websites,
         )
         state.website_id_by_key[key] = new_row["id"]
+        inserted_keys.add(key)
 
     return plan
 
@@ -626,9 +641,18 @@ def resolve_dsn(cli_dsn: str | None) -> str:
     if not dsn:
         raise MigrationError(
             f"没有提供源库 DSN：用 --pg-dsn 给，或者设环境变量 {DSN_ENV}"
-            "（推荐，密码不会进命令历史）"
+            "（推荐：密码不出现在命令行参数里）"
         )
     return dsn
+
+
+def resolve_sqlite_path(cli_path: str | None) -> str:
+    """目标库路径：--sqlite 优先，其次环境变量 POSTGRES_SQLITE_DB_PATH，都没给用项目默认路径
+
+    环境变量只从进程环境里读，空串按没给处理。这个脚本不读 .env 文件，uv run 也不会替它加载。
+    """
+    path = (cli_path or os.environ.get(SQLITE_PATH_ENV) or "").strip()
+    return path or DEFAULT_SQLITE_PATH
 
 
 def resolve_icons_dir(value: str | None) -> Path | None:
@@ -724,10 +748,10 @@ def print_summary(
         print("确认无误后，加 --apply 正式迁移。")
 
 
-async def run(args: argparse.Namespace) -> None:
+def run(args: argparse.Namespace) -> None:
     dsn = resolve_dsn(args.pg_dsn)
     icons_from = resolve_icons_dir(args.icons_from)
-    sqlite_path = args.sqlite
+    sqlite_path = resolve_sqlite_path(args.sqlite)
 
     print(f"源库：{describe_source(dsn)}")
     print(f"目标库：{sqlite_path}")
@@ -737,7 +761,10 @@ async def run(args: argparse.Namespace) -> None:
     try:
         # 表结构不对就退出：这一步之前没有写过任何东西
         check_target_schema(conn, sqlite_path)
-        source = await read_source(dsn)
+        # 只有读源库这一步是异步的，事件循环只开在这一步里。备份、事务、拷图标都留在下面的同步流程里：
+        # 这样 Ctrl-C 是 Python 的默认语义（立刻抛 KeyboardInterrupt，走 merge 的回滚），
+        # 而不是只给主任务打一个取消标记、同步段照常跑完
+        source = asyncio.run(read_source(dsn))
         check_source(source)
         print(
             "源库读到："
@@ -776,14 +803,17 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         metavar="DSN",
         help=(
             "源库 DSN，例如 postgresql://用户:密码@主机:5432/库名。"
-            "不填则读环境变量 MYNAVI_PG_DSN（推荐，密码不进命令历史）"
+            f"不填则读环境变量 {DSN_ENV}（推荐：密码不出现在命令行参数里）"
         ),
     )
     parser.add_argument(
         "--sqlite",
         metavar="PATH",
-        default=DEFAULT_SQLITE_PATH,
-        help=f"目标 SQLite 文件（默认 {DEFAULT_SQLITE_PATH}）",
+        default=None,
+        help=(
+            f"目标 SQLite 文件。不填依次读环境变量 {SQLITE_PATH_ENV}、{DEFAULT_SQLITE_PATH}"
+            "（只读进程环境，不读 .env 文件）"
+        ),
     )
     parser.add_argument(
         "--icons-from",
@@ -808,7 +838,7 @@ def fail(message: str) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
-        asyncio.run(run(args))
+        run(args)
     except MigrationError as exc:
         fail(f"错误：{exc}")
         return EXIT_FAILURE
