@@ -294,7 +294,7 @@ git commit -m "星图阶段1：开发用的星图预览页（模拟数据）"
   - `interface PlanetRankInput { id: number; heat: number; heatAt: number | null; sortOrder: number }`
   - `rankPlanets(planets: PlanetRankInput[], now: number): PlanetRankInput[]`（新数组）
   - `ringCapacity(ring: number): number`、`packRings(count: number): number[]`（沿用现有实现）
-  - `interface OrbitSlot { id: number; ring: number; slot: number; slots: number; angle: number }`；`assignOrbits(ids: number[]): OrbitSlot[]`（按给定顺序从内环往外填；`angle = slot / slots × 2π + ring × 0.8`）
+  - `interface OrbitSlot { id: number; ring: number; slot: number; slots: number; angle: number }`；`assignOrbits(ids: number[]): OrbitSlot[]`（按给定顺序从内环往外填；`slots` 是该环实际分到的星球数——取自 `packRings`，不是环容量 `ringCapacity`——所以没填满的环也按实际颗数均匀铺开；`angle = slot / slots × 2π + ring × 0.8`）
   - `ringRadius(ring: number, spread: number): number` = `(ringBase + ring × ringGap) × spread`
   - `clusterRadius(planetCount: number): number` = 最外环半径（`spread = 1`）+ `clusterMargin`；0 颗时为 3
   - `coreRadius(planetCount: number): number` = `coreBaseRadius + coreGrowthPerPlanet × min(planetCount, coreGrowthCap)`
@@ -306,7 +306,7 @@ git commit -m "星图阶段1：开发用的星图预览页（模拟数据）"
 it('前 6 颗在内环，第 7 颗进第二环', () => {
   const o = assignOrbits([1, 2, 3, 4, 5, 6, 7])
   expect(o[0]).toMatchObject({ id: 1, ring: 0, slot: 0, slots: 6 })
-  expect(o[6]).toMatchObject({ id: 7, ring: 1, slot: 0, slots: 10 })
+  expect(o[6]).toMatchObject({ id: 7, ring: 1, slot: 0, slots: 1 })   // 第二环只有 1 颗：slots 是实际颗数
 })
 it('同一环内相位均匀分布', () => {
   const o = assignOrbits([1, 2, 3])
@@ -335,7 +335,7 @@ it('核心半径随星球数增长并封顶', () => {
 it('rankPlanets 按折算后的热度降序，并列时按 sort_order 降序、id 升序', () => {
   const now = 100 * DAY
   const a = { id: 1, heat: 10, heatAt: now, sortOrder: 1 }
-  const b = { id: 2, heat: 40, heatAt: 0, sortOrder: 99 }   // 折算后约 3.2
+  const b = { id: 2, heat: 40, heatAt: 0, sortOrder: 99 }   // 折算后约 4.0（40 × 0.5^(100/30)）
   const c = { id: 3, heat: 10, heatAt: now, sortOrder: 5 }
   expect(rankPlanets([a, b, c], now).map(p => p.id)).toEqual([3, 1, 2])
 })
