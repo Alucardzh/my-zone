@@ -894,28 +894,32 @@ git commit -m "星图阶段1：星团改为三维星图布局，加入主星与�
 ### Task 11: 屏幕空间拾取与点击语义
 
 **Files:**
-- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`core/picking.ts`、`core/__tests__/picking.test.ts`
 
 **Interfaces:**
 - Consumes: Task 7 的 `pickAt`、`resolveClick`、`PressedTarget`、`PICKING`。
 - 接手 Task 8 时的三条注意：悬停星团时 `hover` 要是 `{ kind: 'cluster', id }`（`GalaxyView.vue` 的 `setHover` 现在会把星团丢成 `null`，要改）；右键星团菜单原来靠 `pickByRay` 的平面求交，换成 `pickAt` 后不能丢；镜头背后的目标不参与拾取（`screenPoints()` 已经不返回它们，不要再从别处取）。
-- Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): void`、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。`dragPlanetOnPlane` 一并删除。
+- Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): boolean`（返回星球是否被挪到了指针上：没在拖这颗星球、它已不在场景里、射线与拖拽平面没有交点时为 `false`）、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。`dragPlanetOnPlane` 一并删除。
 - `screenPoints()` 里星团的 `radius` 加封顶（规则见 Step 1）。
+- Produces（`core/picking.ts`，各带单测）：
+  - `silhouetteRadius(radius: number, depth: number, pixelsPerUnitAtDepth: number): number`——球在屏幕上可见轮廓的半径：`depth <= radius`（镜头在球内或球面上）时为 `Infinity`，否则 `radius ÷ √(depth² − radius²) × pixelsPerUnitAtDepth`。球面比球心更靠近镜头，轮廓比「半径 × 球心处的每单位像素数」略大（半径 1.5、距离 4 时约 391 像素对 362 像素）。
+  - `orbitDiscRadius(sampleMaxDistance: number, capPx: number, coreSilhouettePx: number): number`——`max(coreSilhouettePx, min(sampleMaxDistance, capPx))`。
+  - `pickDropTarget(at: { x: number; y: number }, clusters: ClusterScreen[], excludeClusterId: number, maxDistancePx: number = PICKING.dropTargetPx): number | null`——离 `at` 不超过 `maxDistancePx` 的星团里离 `at` 最近的一个，屏幕距离并列取 `depth` 小者；排除 `excludeClusterId`；没有则 `null`。
 - `GalaxyView.vue` 的指针逻辑：
   - 指针移动：`pickAt(x, y, ...scene.screenPoints())` 得到悬停目标；星球 → 光标 `pointer` + 提示；星团 → 光标 `pointer`；否则 `grab`。
   - 按下：记录 `PressedTarget`（拾取结果、按下时指针的屏幕坐标 `pointer`、该目标当时的屏幕坐标 `object`）。编辑模式下按在星球上则它是拖拽候选。
   - 松开：`resolveClick(pressed, 松开位置, 该目标当前的屏幕坐标)`。结果为星球 → 普通模式打开网站（先 `recordVisit`）、编辑模式打开编辑对话框；结果为星团 → 聚焦该星团。
   - 拖动阈值 8 像素，触屏 12 像素（`event.pointerType === 'touch'`）。
   - 右键菜单：按右键时的拾取结果，星球菜单或星团菜单。
-  - 编辑模式拖星球（设计文档 §5.10）：超过阈值后 `beginPlanetDrag`；移动时 `dragPlanetTo(id, 指针 NDC)`，目标星团 = `screenPoints().clusters`（排除它自己所在的星团）里离指针不超过 `dropTargetPx` 的最近者，调用 `setDropTarget`；松开后用现有的 `applyDrop` 提交，再 `endDrag`。
+  - 编辑模式拖星球（设计文档 §5.10）：超过阈值后 `beginPlanetDrag`；移动时 `dragPlanetTo(id, 指针 NDC)`，目标星团用 `pickDropTarget(指针的画布像素, screenPoints().clusters, 被拖星球所在的星团 id)`（那个 id 在按下时从同一次 `screenPoints()` 里记下），调用 `setDropTarget`；`dragPlanetTo` 返回 `false`（星球没跟上指针）时落点置空。松开后用现有的 `applyDrop` 提交。`endDrag` 在提交之前调用是现有顺序：星球先回到原轨道，请求成功后随重建出现在新星团——真实后端下的观感留到 Task 15 的真实数据联调里看。
 
-- [ ] **Step 1: 实现 `StarScene` 的四个拖拽方法（删掉 `pickByRay`、`dragPlanetOnPlane`）和 `screenPoints` 的星团半径封顶**。轨道盘在屏幕上的半径取「核心到最外环上 8 个采样点的屏幕距离」的最大值，镜头背后的采样点不算（现有实现已经如此）。但镜头贴近轨道面时，刚好在镜头前方的采样点会投影到画面外很远：离线核算过，镜头停在轨道面内、离核心 1.02 倍环半径处时，这个最大值是 4802 像素，等于整屏命中。所以给半径封顶：不超过该星团**聚焦时**轨道盘在屏幕上的半径 = `orbitRadius × 每单位像素数(聚焦距离)`，每单位像素数 = `画布高 ÷ 2 ÷ (tan(fovV ÷ 2) × 距离)`；聚焦距离与 `focusView` 是同一个公式，抽一个私有方法两处共用。聚焦视角下各采样点的视图深度都等于核心的视图深度，这个封顶恰好等于原来的值，不会削掉正常的轨道盘（1280 × 800 下，`?mock=small` 的星团约 188 像素）。不再另加「视图深度小于核心视图深度的某个比例就排除」的规则：封顶已经把上限管住，再加一个比例只多一个要调的数，个别角度下算出的半径也只在封顶以内略有出入。封顶之后再与核心自己的屏幕半径（`coreRadius × 每单位像素数(核心的视图深度)`）取较大者：镜头比聚焦距离更近时，核心在屏幕上比封顶值还大，看得见的那部分核心都应该点得中（浏览器检查发现：镜头离核心 4 个单位时，核心的屏幕半径约 362 像素，可点范围却只有 188 像素，核心的外圈点不动）。
+- [ ] **Step 1: 实现 `StarScene` 的四个拖拽方法（删掉 `pickByRay`、`dragPlanetOnPlane`）和 `screenPoints` 的星团半径封顶**。轨道盘在屏幕上的半径取「核心到最外环上 8 个采样点的屏幕距离」的最大值，镜头背后的采样点不算（现有实现已经如此）。但镜头贴近轨道面时，刚好在镜头前方的采样点会投影到画面外很远：离线核算过，镜头停在轨道面内、离核心 1.02 倍环半径处时，这个最大值是 4802 像素，等于整屏命中。所以给半径封顶：不超过该星团**聚焦时**轨道盘在屏幕上的半径 = `orbitRadius × 每单位像素数(聚焦距离)`，每单位像素数 = `画布高 ÷ 2 ÷ (tan(fovV ÷ 2) × 距离)`；聚焦距离与 `focusView` 是同一个公式，抽一个私有方法两处共用。聚焦视角下各采样点的视图深度都等于核心的视图深度，这个封顶恰好等于原来的值，不会削掉正常的轨道盘（1280 × 800 下，`?mock=small` 的星团约 188 像素）。不再另加「视图深度小于核心视图深度的某个比例就排除」的规则：封顶已经把上限管住，再加一个比例只多一个要调的数，个别角度下算出的半径也只在封顶以内略有出入。封顶之后再与核心可见轮廓的屏幕半径（`silhouetteRadius(coreRadius, 核心的视图深度, 核心处的每单位像素数)`，即 `orbitDiscRadius`）取较大者：镜头比聚焦距离更近时，核心在屏幕上比封顶值还大，看得见的那部分核心都应该点得中（浏览器检查发现：镜头离核心 4 个单位时，核心的屏幕半径约 362 像素，可点范围却只有 188 像素，核心的外圈点不动）。
 - [ ] **Step 2: 改写 `GalaxyView.vue` 的拾取、点击、右键、编辑拖拽**
 - [ ] **Step 3: 通过** — `npm test`、`npm run type-check`。
 - [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
   - 在 `?mock=small` 里（全景）量三下，坐标每次点之前现读（星球在公转）。可点半径 = max(渲染半径 × 1.25 + 4, 16)，全景下约 24–27 像素。从那颗星球的屏幕位置朝**背离核心的一侧**偏 12 像素处点击：打开了该网站；同一方向偏 20 像素处（已超出渲染半径、仍在可点半径内）：仍打开该网站；朝核心方向偏 36 像素处（超出可点半径，落在轨道盘里）：没有打开网站，而是飞向该星团。「打开网站」的判法：点击前把页面里的 `window.open` 换成只做记录的函数，点击后看记录，不去等新页面。
   - 点击星团核心或轨道盘内的空白：飞向该星团；指针移到轨道盘内时 `debugState().hover` 是 `{ kind: 'cluster', id }`，光标是 `pointer`。
-  - 镜头贴近轨道面：在 `?mock=small` 里用 `rig.jumpTo` 把镜头放到星团的轨道面内、离核心 4 个单位处、看向核心。此时 `screenPoints().clusters[0].radius` 约等于核心的屏幕半径（1280 × 800 下约 362 像素；只有 1 颗星球的星团，核心半径 1.5），而不是采样点算出的几千像素；指针移到离核心 400 像素的空白处时 `hover` 仍是 `null`，单击后也没有聚焦；点核心上离中心 300 像素处则聚焦该星团。再退到离核心 8 个单位处，`radius` 不超过聚焦时的轨道盘半径（约 188 像素）。
+  - 镜头贴近轨道面：在 `?mock=small` 里用 `rig.jumpTo` 把镜头放到星团的轨道面内、离核心 4 个单位处、看向核心。此时 `screenPoints().clusters[0].radius` 约等于核心可见轮廓的屏幕半径（1280 × 800 下约 391 像素；只有 1 颗星球的星团，核心半径 1.5；按球心深度算是 362 像素，可见轮廓略大），而不是采样点算出的几千像素；指针移到离核心 400 像素的空白处时 `hover` 仍是 `null`，单击后也没有聚焦；点核心上离中心 300 像素处则聚焦该星团。再退到离核心 8 个单位处，`radius` 不超过聚焦时的轨道盘半径（约 188 像素）。
   - 在星球上按下、移动 10 像素后松开：没有打开网站，而是变成了环绕。
   - 右键星球弹出星球菜单，右键星团空白处弹出星团菜单。
   - 编辑模式（右上角铅笔）：默认数据（20 个分类）里先聚焦「开发工具」，把它的一颗星球朝「设计创意」的核心拖过去（指针离那个核心 120 像素以内），途中「设计创意」的核心放大；松开后有 toast 提示。预览页没有后端时上报会失败，提示是「N 个星球移动失败」——这是预期的，确认拖拽过程中目标星团有高亮、松开后星球回到原位即可。
