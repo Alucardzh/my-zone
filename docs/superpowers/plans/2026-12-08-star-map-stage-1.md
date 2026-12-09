@@ -240,13 +240,13 @@ it('空值返回 null', () => {
   - `recordVisit`：① 找不到该网站直接返回；② 本地立即生效——`heatAt = Date.now()`，`heat = heatAfterClick(旧 heat ?? 0, parseHeatAt(旧 heat_at), heatAt)`，写回 `heat` 并把 `heat_at` 设为 `new Date(heatAt).toISOString()`；③ `visitWebsiteApi(id)` 成功后**重新按 id 定位**（期间可能被刷新或删除）并把 `heat` 设为返回值；④ 任何失败都吞掉：不回滚、不提示、不抛出。
   - `GalaxyView.vue` 三处打开网站的地方先调用 `void websitesStore.recordVisit(id)` 再 `window.open`：星球单击、右键菜单「打开网站」、「打开备用链接」。
 - [ ] **Step 4: 通过** — `npm test`、`npm run type-check`。
-- [ ] **Step 5: 真实链路检查** — 用 Task 2 Step 2 的环境变量和 `starmap_dev.sqlite3` 起后端（GitHub 的热度此时是 2.0），另开终端 `cd frontend && npm run dev`。用浏览器自动化打开 `http://localhost:3000/login`，以 `starmap_test / starmap_test_pw` 登录进入首页，在页面控制台执行：
+- [ ] **Step 5: 真实链路检查** — 按 Global Constraints「起停服务的规矩」用 Task 2 Step 2 的环境变量起后端（新的 `starmap_dev.sqlite3`——Task 2 的验证库收尾时已删除），再用 Task 2 Step 3 的 curl 登录、建分类、建网站 GitHub（此时它的 `heat` 是 0.0）。另起开发服务器：`cd frontend && setsid npm run dev > /tmp/t3-vite.log 2>&1 &`（同样记下 PID，按进程组结束；Vite 在 3000 端口，`/api` 代理到 8000）。用浏览器自动化打开 `http://localhost:3000/login`，以 `starmap_test / starmap_test_pw` 登录进入首页，在页面控制台执行：
 
 ```js
 document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('websites').recordVisit(SITE_ID)
 ```
 
-然后 `curl -s $BASE/websites/` 里 GitHub 的 `heat` 变成 `3.0`。
+然后 `curl -s $BASE/websites/` 里 GitHub 的 `heat` 变成 `1.0`，页面 store 里该网站的 `heat` 也是 `1.0`。
 - [ ] **Step 6: Commit**
 
 ```bash
