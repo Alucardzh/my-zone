@@ -876,7 +876,7 @@ git commit -m "星图阶段1：可自由环绕、朝指针推进的镜头"
   - 在侧边栏隐藏一个分类再显示：其余星团的 `position` 逐值不变。
   - 侧边栏每个分类前的圆点颜色，与 `debugState()` 里同 `id` 星团的 `accent` 一致（读取圆点的 `backgroundColor` 并转成十六进制比较）。
   - 截图里能看到中心的主星、每个星团一条连线通向主星；星团的轨道面朝向各不相同。
-  - 聚焦一个星团并等飞行结束：`rig.current()` 对应的镜头位置 ≈ `position + direction × distance`（把 `spherical` 换算成方向后比较，误差 < 0.5），`camera.target` 等于 `position`。
+  - 聚焦一个星团并等飞行结束：`rig.current()` 对应的镜头位置 ≈ `position + direction × distance`（把 `spherical` 换算成方向后比较，误差 < 0.5），`camera.target` 等于 `position`。（Task 14 起镜头方向再向上升起 15°，届时按偏转后的方向核对。）
   - `?mock=small`：只有一个星团，位于 `R_min` 处；`?mock=empty`：只有主星，无异常，`bounds().mapRadius` 为 16，主星直径约 100 像素（1280 × 800），空状态提示读得出来。
   - 全量数据（20 个分类）的全景里主星是暖白色，不是灰色。
 
@@ -1004,10 +1004,11 @@ git commit -m "星图阶段1：DOM 标注图层与聚焦标牌"
 
 **Files:**
 - Create: `scene/effects.ts`、`scene/background.ts`
-- Modify: `scene/StarScene.ts`、`settings.ts`（给 `RENDER` 补键）、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `scene/StarScene.ts`、`settings.ts`（给 `RENDER`、`CAMERA` 补键）、`core/spherical.ts`、`core/__tests__/spherical.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`
 
 **Interfaces:**
-- Produces（`settings.ts`）：`RENDER` 是 Task 10 建立的一组，这里补上 `{ pixelRatioMax: 1.5, bloomStrength: 0.9, bloomRadius: 0.6, bloomThreshold: 0.55, ambientIntensity: 0.25, starLightIntensity: 2.2, atmosphereScale: 1.12, atmosphereOpacity: 0.35, haloScale: 2.4, haloOpacityScale: 0.4, dustCount: 400, dustRadius: 160 }`；Task 10 的六个键（`homeStarColor`、`homeStarHaloScale`、`homeStarHaloOpacity`、`routeBaseOpacity`、`routeHeatOpacity`、`coreDropScale`）保持不动。
+- Produces（`settings.ts`）：`RENDER` 是 Task 10 建立的一组，这里补上 `{ pixelRatioMax: 1.5, bloomStrength: 0.9, bloomRadius: 0.6, bloomThreshold: 0.55, ambientIntensity: 0.25, starLightIntensity: 2.2, atmosphereScale: 1.12, atmosphereOpacity: 0.35, haloScale: 2.4, haloOpacityScale: 0.4, dustCount: 400, dustRadius: 160 }`；Task 10 的六个键（`homeStarColor`、`homeStarHaloScale`、`homeStarHaloOpacity`、`routeBaseOpacity`、`routeHeatOpacity`、`coreDropScale`）保持不动。`RENDER` 另加 `homeStarFocusScale: 0.5`（聚焦时主星球体颜色与光晕不透明度乘上的倍数，1 = 不变），`CAMERA` 加 `focusOffsetDeg: 15`（聚焦时镜头方向从「沿航线」向上升起的角度，度）。
+- Produces（`core/spherical.ts`）：`offsetDirection(direction: Vec3, angleRad: number): Vec3`——把单位向量 `direction` 在「经过它和 +Y 的那个大圆」上朝 +Y 转 `angleRad`：`up′ = (0, 1, 0) − direction × (direction · (0, 1, 0))`，`|up′|` 大于 `1e-6` 时返回 `direction × cos + (up′ ÷ |up′|) × sin`；`direction` 竖直时（`|up′|` 很小）改用 `(1, 0, 0)` 代替 `up′ ÷ |up′|`。结果仍是单位向量，入参不被修改。
 - Produces（`scene/effects.ts`）：`createPostProcessing(renderer, scene, camera, width, height)` 返回 `{ render(): void; setSize(width, height): void; dispose(): void }`——`EffectComposer` + `RenderPass` + `UnrealBloomPass`（半分辨率）+ `OutputPass`；`renderer.toneMapping = ACESFilmicToneMapping`。
 - Produces（`scene/background.ts`）：`createBackground(scene: THREE.Scene)` 返回 `{ update(time: number): void; dispose(): void }`——三层星空（半径约 400 / 900 / 1600，大小和不透明度逐层递减，各自以不同慢速绕 Y 轴旋转）、8 团远处的星云精灵（叠加混合，不透明度 0.06–0.12）、`dustCount` 个在半径 `dustRadius` 内缓慢漂移的尘埃点。
 - `StarScene` 的变化：
@@ -1016,19 +1017,22 @@ git commit -m "星图阶段1：DOM 标注图层与聚焦标牌"
   - 现有光晕精灵缩小到 `haloScale` 倍、不透明度乘 `haloOpacityScale`；星团核心的大光晕降到 0.25。
   - 航线微粒（设计文档 §5.1）：所有可见航线的微粒放在一个共享的 `THREE.Points` 里，每条航线 6 个，沿「主星 → 星团」方向移动，循环往复；速度和亮度随该星团的热度占比升高，没有热度的星团只有极暗的微粒。
   - `renderPaused(paused: boolean)`；`resize` 同步后期处理；像素比上限 `pixelRatioMax`。
+  - 聚焦时主星在星团正后方（镜头、星团核心、主星共线），加了辉光后光晕会压过星球和标注——设计文档 §10 的风险，对策两样都做。其一，`focusView` 的镜头方向从 `placement.direction` 改为 `offsetDirection(placement.direction, CAMERA.focusOffsetDeg)`（镜头向上升起），再 `clampPolar`；距离公式不变。偏转的用处有限：主星在星团背后 20–80 个单位处，离线算过，转 15° 后主星在屏幕上只偏离星团中心 5°–10°（1280 × 800 下约 80–170 像素；轨道盘的边缘在 16°、约 290 像素处），仍在轨道盘内——星团越靠近主星，视差越小。所以主要靠其二。其二，`setFocusDim(on: boolean)`：`on` 时主星球体的颜色和光晕的不透明度向「原值 × `RENDER.homeStarFocusScale`」平滑过渡，`off` 时回到原值；`GalaxyView.vue` 在 `uiStore.focusedCategoryId` 变化时调用它。
   - `debugState()` 增加 `pixelRatio`、`frames`（已渲染帧数）、`frameMs`（上一帧渲染耗时）。
 - `GalaxyView.vue`：监听 `document` 的 `visibilitychange`，隐藏时 `scene.renderPaused(true)`，恢复时把 `lastTime` 重置为当前时间再 `renderPaused(false)`。
 
-- [ ] **Step 1: 实现 `effects.ts`、`background.ts` 以及 `StarScene` 的光照、大气、光晕、暂停、像素比**
-- [ ] **Step 2: 通过** — `npm test`、`npm run type-check`、`npm run build`。
-- [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
+- [ ] **Step 1: 写失败的测试**（追加到 `spherical.test.ts`）：`offsetDirection(vec3(1, 0, 0), 15°)` 的各分量 ≈ `(cos 15°, sin 15°, 0)`；任意方向转任意角度后长度仍为 1；`vec3(0, -1, 0)` 竖直向下时结果 ≈ `(sin 15°, -cos 15°, 0)`；角度为 0 时返回原方向。确认失败后实现。
+- [ ] **Step 2: 实现 `effects.ts`、`background.ts` 以及 `StarScene` 的光照、大气、光晕、暂停、像素比、聚焦偏转与主星调光**
+- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`、`npm run build`。
+- [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
   - 截图对比 Task 13 的截图：主星、星团核心、航线有辉光；星球有明暗面和边缘光；背景有视差星空、星云和尘埃。控制台无异常（着色器编译错误会出现在这里）。
+  - 聚焦一个星团并等飞行结束：`rig.current()` 对应的镜头位置 ≈ `position + offsetDirection(direction, 15°) × distance`（误差 < 0.5），`target` 仍等于 `position`。截图里主星的光晕没有压住星球和标注；压住了就调小 `homeStarFocusScale`（必要时加大 `focusOffsetDeg`），调到可读为止，并把最终值写回 `settings.ts` 的注释。
   - 航线：热度高的那几条航线上能看到朝星团方向移动的亮点；热度为零的航线几乎看不见亮点。
   - 把浏览器像素比模拟为 3：`debugState().pixelRatio` 为 1.5，画面不模糊（Review Focus 4）。
   - 在控制台把 `document.visibilityState` 改成 `hidden` 并派发 `visibilitychange`，等 1 秒：`frames` 不再增加；改回 `visible` 并再次派发：`frames` 恢复增加，镜头没有跳变。
   - 记录 `frameMs` 的 60 帧平均值，写进最终汇报（无头浏览器可能用软件渲染，只记录不作门槛）。
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add frontend/src/components/galaxy
