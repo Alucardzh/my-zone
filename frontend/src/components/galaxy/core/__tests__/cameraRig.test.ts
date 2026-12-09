@@ -113,13 +113,30 @@ describe('CameraRig', () => {
   })
   it('松手后有余势，并会停下来', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
-    rig.orbit(10, 0); rig.update(1 / 60)
+    rig.orbit(10, 0); rig.update(1 / 60); rig.endOrbit()
     const a0 = rig.goal().azimuth
     run(rig, 0.3); const a1 = rig.goal().azimuth
     expect(Math.abs(a1 - a0)).toBeGreaterThan(1e-4)
     run(rig, 3); const a2 = rig.goal().azimuth
     run(rig, 1)
     expect(Math.abs(rig.goal().azimuth - a2)).toBeLessThan(1e-6)
+  })
+  it('按住不动时不滑行；停稳后松手也没有余势', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(10, 0); rig.update(1 / 60); run(rig, 0.5)
+    const a = rig.goal().azimuth
+    expect(a).toBeCloseTo(-10 * CAMERA.orbitSensitivity, 9)
+    rig.endOrbit(); run(rig, 1)
+    expect(rig.goal().azimuth).toBeCloseTo(a, 9)
+  })
+  it('余势有上限：一帧之内甩得再快，松手后滑过的角度也有界', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(600, 0); rig.update(1 / 60); rig.endOrbit()
+    const a0 = rig.goal().azimuth
+    run(rig, 1.5)
+    const glide = Math.abs(rig.goal().azimuth - a0)
+    expect(glide).toBeGreaterThan(0.9)
+    expect(glide).toBeLessThan(1.05)
   })
   it('用户操作会取消飞行', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)

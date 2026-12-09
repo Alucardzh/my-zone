@@ -35,6 +35,8 @@ export const CAMERA = {
   polarMaxDeg: 172, // 极角上限（度，防止翻到正下方穿帮）
   smoothRate: 10, // 镜头平滑跟随速率（1/秒）
   inertiaKeepPerSecond: 0.02, // 松手后惯性每秒保留的比例（0–1）
+  inertiaWindowSeconds: 0.1, // 松手时的角速度按最近这么长时间内的拖动量估算（秒）
+  inertiaMaxRadPerSecond: 4, // 松手后余势的角速度上限（弧度/秒）
   panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
   minDistance: 3, // 镜头最近距离（世界单位）
   maxDistanceFactor: 1.6, // 镜头最远距离 = 全景距离 × 该因子（无单位）

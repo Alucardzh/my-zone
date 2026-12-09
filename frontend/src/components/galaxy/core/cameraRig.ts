@@ -96,8 +96,13 @@ export class CameraRig {
   private flight: Flight | null = null
   // 松手后的余势：方位角与极角的角速度（弧度/秒），update 按它推进目标值并逐帧衰减
   private spin = { azimuth: 0, polar: 0 }
-  // 这一帧里 orbit 累计的角增量（弧度）：update 用它估算松手时的速度，结算后清空
+  // 拖动中（调过 orbit 还没调 endOrbit）：这一帧里 orbit 累计的角增量（弧度），update 把它记进流水
   private orbitStep = { azimuth: 0, polar: 0 }
+  private orbitActive = false
+  // 拖动中的流水：最近 inertiaWindowSeconds 内每一帧的角增量（弧度）与帧时长（秒），endOrbit 用它估松手时的速度
+  private orbitLog: { azimuth: number; polar: number; dt: number }[] = []
+  // 拖动中最近一帧的时长（秒）：最后一笔增量没等到下一帧就松开时，按它计入流水
+  private orbitLastDt = 0
 
   constructor(bounds: CameraRigBounds) {
     this.bounds = { ...bounds }
@@ -175,12 +180,18 @@ export class CameraRig {
     return this.flight !== null
   }
 
-  /** 停下松手后的余势（新的拖动开始时调用）：只清速度与还没结算的拖动增量，不动目标值、不打断飞行 */
+  /**
+   * 取消拖动与余势（新的拖动开始、指针被系统打断、捕获丢失、改做别的操作时调用）：
+   * 清掉拖动状态、流水与速度，镜头不再滑。不动目标值、不打断飞行
+   */
   stopInertia(): void {
     this.spin.azimuth = 0
     this.spin.polar = 0
     this.orbitStep.azimuth = 0
     this.orbitStep.polar = 0
+    this.orbitActive = false
+    this.orbitLog.length = 0
+    this.orbitLastDt = 0
   }
 
   // 用户操作前先停下飞行：飞行中则目标值设为当前值。
@@ -192,7 +203,7 @@ export class CameraRig {
   /**
    * 环绕：目标值的方位角减少 dx 像素 × 灵敏度、极角减少 dy 像素 × 灵敏度
    * （向下拖，镜头升高、更俯视），极角收在 8°–172°。与 pan / zoom 同一口径：飞行进行中才取消飞行。
-   * 目标值当场改变；这一笔实际转过的角度记进 orbitStep，update 用它估算松手后的余势
+   * 目标值当场改变并进入拖动中；这一笔实际转过的角度由 update 记进流水，拖动中镜头不滑行
    */
   orbit(dxPx: number, dyPx: number): void {
     this.stopFlight()
@@ -204,6 +215,61 @@ export class CameraRig {
     this.want.polar = polar
     this.orbitStep.azimuth += dAzimuth
     this.orbitStep.polar += dPolar
+    this.orbitActive = true
+  }
+
+  /**
+   * 指针松开时调用：结束拖动，按最近 inertiaWindowSeconds 内的增量之和 ÷ 这段时间里各帧时长之和
+   * 算出两个轴的角速度（各自封顶到 inertiaMaxRadPerSecond），之后由 update 推进。
+   * 这段时间里没有增量（按住停稳后再松手）就没有余势。没在拖动中时什么都不做，不打断飞行
+   */
+  endOrbit(): void {
+    if (!this.orbitActive) return
+    this.orbitActive = false
+    const step = this.orbitStep
+    const log = this.orbitLog
+    // 最后一笔还没等到下一帧就松开了：按上一帧的时长记进流水（一帧都没等到时按窗口时长算）
+    if (step.azimuth !== 0 || step.polar !== 0) {
+      log.push({
+        azimuth: step.azimuth,
+        polar: step.polar,
+        dt: this.orbitLastDt > 0 ? this.orbitLastDt : CAMERA.inertiaWindowSeconds
+      })
+    }
+    this.orbitStep.azimuth = 0
+    this.orbitStep.polar = 0
+    this.orbitLastDt = 0
+    this.trimOrbitLog()
+
+    let azimuth = 0
+    let polar = 0
+    let seconds = 0
+    for (const frame of log) {
+      azimuth += frame.azimuth
+      polar += frame.polar
+      seconds += frame.dt
+    }
+    log.length = 0
+    this.spin.azimuth = this.clampSpin(azimuth, seconds)
+    this.spin.polar = this.clampSpin(polar, seconds)
+  }
+
+  /** 一段时间内的角增量换算成角速度（弧度/秒），绝对值不超过 inertiaMaxRadPerSecond；时长为 0 或没有增量时是 0 */
+  private clampSpin(delta: number, seconds: number): number {
+    if (seconds <= 0 || delta === 0) return 0
+    const max = CAMERA.inertiaMaxRadPerSecond
+    return Math.min(max, Math.max(-max, delta / seconds))
+  }
+
+  /** 流水只留最近 inertiaWindowSeconds 内的帧：从后往前累加各帧时长，结束时刻离现在已满窗口的帧丢掉 */
+  private trimOrbitLog(): void {
+    const log = this.orbitLog
+    let span = 0
+    for (const frame of log) span += frame.dt
+    while (log.length > 0 && span - log[0].dt >= CAMERA.inertiaWindowSeconds) {
+      span -= log[0].dt
+      log.shift()
+    }
   }
 
   /** 平移：拖动 dx 像素目标点向镜头左方移、拖动 dy 像素目标点向镜头上方移（画面跟着手走） */
@@ -262,7 +328,9 @@ export class CameraRig {
       return
     }
 
-    this.applyInertia(dt)
+    // 拖动中不滑行：只把这一帧的拖动增量记进流水
+    if (this.orbitActive) this.logOrbitFrame(dt)
+    else this.applyInertia(dt)
 
     // 平滑：这一帧走完剩余差距的 1 − exp(−smoothRate × dt)
     const s = 1 - Math.exp(-CAMERA.smoothRate * dt)
@@ -274,33 +342,35 @@ export class CameraRig {
     }
   }
 
+  // 拖动中的一帧：把这一帧的拖动增量记进流水（按住不动就是一笔 0），目标值不往前滑
+  private logOrbitFrame(dt: number): void {
+    this.orbitLog.push({ azimuth: this.orbitStep.azimuth, polar: this.orbitStep.polar, dt })
+    this.orbitStep.azimuth = 0
+    this.orbitStep.polar = 0
+    this.orbitLastDt = dt
+    this.trimOrbitLog()
+  }
+
   /**
-   * 松手后的余势。这一帧有拖动增量：增量已经由 orbit 应用进目标值，这里只结算出速度，不重复应用；
-   * 没有增量：按速度推进目标值，速度每秒保留 inertiaKeepPerSecond，降到 INERTIA_STOP_RAD_PER_SECOND 以下就归零
+   * 松手后的余势：速度先按「每秒保留 inertiaKeepPerSecond」衰减，降到 INERTIA_STOP_RAD_PER_SECOND 以下归零，
+   * 再按衰减后的速度推进目标值（先衰减后推进：松手后的第一帧不会按封顶值全速走）。
+   * 极角被钳到 8° / 172° 时极角的余势归零
    */
   private applyInertia(dt: number): void {
     const spin = this.spin
-    const step = this.orbitStep
-    if (step.azimuth !== 0 || step.polar !== 0) {
-      spin.azimuth = step.azimuth / dt
-      spin.polar = step.polar / dt
-      step.azimuth = 0
-      step.polar = 0
-      return
-    }
     if (spin.azimuth === 0 && spin.polar === 0) return
-
-    this.want.azimuth += spin.azimuth * dt
-    const polar = this.want.polar + spin.polar * dt
-    this.want.polar = clampPolar(polar)
-    // 被钳到 8° 或 172°：极角的余势归零，不在边界上积着速度
-    if (this.want.polar !== polar) spin.polar = 0
 
     const keep = Math.pow(CAMERA.inertiaKeepPerSecond, dt)
     spin.azimuth *= keep
     spin.polar *= keep
     if (Math.abs(spin.azimuth) < INERTIA_STOP_RAD_PER_SECOND) spin.azimuth = 0
     if (Math.abs(spin.polar) < INERTIA_STOP_RAD_PER_SECOND) spin.polar = 0
+
+    this.want.azimuth += spin.azimuth * dt
+    const polar = this.want.polar + spin.polar * dt
+    this.want.polar = clampPolar(polar)
+    // 被钳到 8° / 172°：极角的余势归零，不在边界上积着速度
+    if (this.want.polar !== polar) spin.polar = 0
   }
 
   private clampDistance(distance: number): number {

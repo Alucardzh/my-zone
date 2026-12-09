@@ -229,11 +229,13 @@ const rebuild = () => {
 
   // 旧对象连同它们的悬停、拖拽状态一起作废
   clearHover()
-  // 拖星球途中重建：这次拖拽作废（松开时不提交，也不当作点击）；环绕、平移不受影响
+  // 拖星球途中重建：这次拖拽作废（松开时不提交，也不当作点击）
   drag.planetId = null
   if (drag.action === 'planet') drag.action = null
   dropClusterId = null
   scene.endDrag()
+  // 重建打断了拖动与余势：松手前攒下的拖动量作废，镜头不再滑（之后接着拖会重新开始记）
+  rig?.stopInertia()
 
   const view = scene.focusView(uiStore.focusedCategoryId)
   if (!rig) {
@@ -362,6 +364,9 @@ const endGesture = () => {
 }
 
 const onPointerDown = (event: PointerEvent) => {
+  // 只拦中键的默认行为：Linux 上 Chrome 的中键自动滚动会吞掉后面的移动事件。
+  // 左键不拦——拦了的话点画布就不再让搜索框失焦
+  if (event.button === 1) event.preventDefault()
   const ndc = updatePointer(event)
   if (!ndc || !scene || !rig) return
 
@@ -487,10 +492,13 @@ const onPointerMove = (event: PointerEvent) => {
   else rig.pan(dx, dy)
 }
 
-// 越过阈值后松开：拖动就此结束。编辑模式下拖了星球的话提交落点（要在清状态之前取出来）
+// 越过阈值后松开：拖动就此结束。编辑模式下拖了星球的话提交落点（要在清状态之前取出来）。
+// 环绕拖动松手后按最近一小段时间的速度继续滑一段；其余拖动（平移、双指、已被作废的）不留余势
 const finishDrag = () => {
   const websiteId = drag.action === 'planet' ? drag.planetId : null
   const targetClusterId = dropClusterId
+  if (drag.action === 'orbit') rig?.endOrbit()
+  else rig?.stopInertia()
   if (drag.action === 'planet') scene?.endDrag()
   endGesture()
   if (websiteId !== null) void applyDrop(websiteId, targetClusterId)
@@ -575,12 +583,16 @@ const onContextMenu = (event: MouseEvent) => {
   event.preventDefault()
 }
 
-// 双击没有点中任何东西的位置：飞回全景；点中了东西就不处理
+// 双击没有点中任何东西的位置：飞回全景，不管当前是否聚焦；点中了东西就不处理。
+// 聚焦中：清掉聚焦状态，store 的监听会飞回全景（只飞这一次）。
+// 没聚焦：focusedCategoryId 本来就是 null，改它不会触发监听，所以直接飞——
+// 否则镜头被转过之后双击空白处什么都不发生
 const onDoubleClick = (event: MouseEvent) => {
   const ndc = updatePointer(event)
-  if (!ndc || !scene) return
+  if (!ndc || !scene || !rig) return
   if (scene.pickByRay(ndc.x, ndc.y) !== null) return
-  uiStore.focusCategory(null)
+  if (uiStore.focusedCategoryId !== null) uiStore.focusCategory(null)
+  else rig.flyTo(scene.focusView(null).state)
 }
 
 // Esc：焦点不在输入框 / 文本域里、且正在聚焦某个星团时，飞回全景
