@@ -71,4 +71,34 @@ describe('CameraRig', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, distance: 50 })
     expect(rig.zoomRatio()).toBeCloseTo(0.25)
   })
+  it('setBounds 只钳目标值：当前距离不跳，目标距离收进新范围', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, distance: 200 * CAMERA.maxDistanceFactor })
+    rig.setBounds({ overviewDistance: 100, mapRadius: 100 })
+    expect(rig.current().distance).toBeCloseTo(200 * CAMERA.maxDistanceFactor)
+    expect(rig.goal().distance).toBeCloseTo(100 * CAMERA.maxDistanceFactor)
+  })
+  it('传入的目标点事后被改，不影响镜头的目标值', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    const target = vec3(10, 0, 0)
+    rig.flyTo({ target }); target.x = 99
+    expect(rig.goal().target).toEqual(vec3(10, 0, 0))
+    const other = vec3(0, 0, 5)
+    rig.jumpTo({ target: other }); other.z = 99
+    expect(rig.goal().target).toEqual(vec3(0, 0, 5))
+  })
+  it('isAtOverview：目标值是全景状态时为 true，方位角差 2π 的整数倍也算', () => {
+    const rig = new CameraRig(BOUNDS)
+    expect(rig.isAtOverview()).toBe(true)
+    rig.jumpTo({ ...rig.overviewState(), azimuth: rig.overviewState().azimuth + 2 * Math.PI })
+    expect(rig.isAtOverview()).toBe(true)
+    rig.jumpTo(HOME)
+    expect(rig.isAtOverview()).toBe(false)
+    rig.jumpTo(rig.overviewState()); rig.zoom(0.5)
+    expect(rig.isAtOverview()).toBe(false)
+  })
+  it('从背面飞回全景、飞行结束后仍认得出停在全景上', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, azimuth: Math.PI })
+    rig.flyTo(rig.overviewState()); run(rig, CAMERA.flightSeconds + 0.1)
+    expect(rig.isAtOverview()).toBe(true)
+  })
 })

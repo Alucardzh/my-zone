@@ -5,7 +5,7 @@
 
 import { CAMERA } from '../settings'
 import { vec3, vecAdd, vecLength, vecLerp, vecScale, vecSub, type Vec3 } from './vec'
-import { shortestAngleDelta } from './spherical'
+import { directionFromSpherical, shortestAngleDelta } from './spherical'
 
 /** 镜头状态：目标点、方位角（弧度）、极角（弧度，从 +Y 量起）、镜头到目标点的距离 */
 export interface CameraState {
@@ -37,9 +37,9 @@ const easeInOutCubic = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - Mat
 
 const cloneState = (state: CameraState): CameraState => ({ ...state, target: { ...state.target } })
 
-/** 合并镜头状态：patch 里给了的字段生效，没给的沿用 base */
+/** 合并镜头状态：patch 里给了的字段生效，没给的沿用 base；目标点总是复制一份，不引用调用方传入的对象 */
 const mergeState = (base: CameraState, patch: Partial<CameraState>): CameraState => ({
-  target: patch.target ?? base.target,
+  target: { ...(patch.target ?? base.target) },
   azimuth: patch.azimuth ?? base.azimuth,
   polar: patch.polar ?? base.polar,
   distance: patch.distance ?? base.distance
@@ -54,6 +54,20 @@ export function overviewStateFor(bounds: CameraRigBounds): CameraState {
     distance: bounds.overviewDistance
   }
 }
+
+// 「同一个视角」的比较容差：只用来吸收浮点误差（用户的一次滚轮、一次拖动都远大于它）
+const VIEW_EPSILON = 1e-6
+
+/**
+ * 两个镜头状态是不是同一个视角：目标点与距离逐项相等，朝向按方向向量比较。
+ * 不直接比方位角——它可能差 2π 的整数倍（飞行结束时的方位角取路径上连续的那个值，不回卷）。
+ */
+const sameView = (a: CameraState, b: CameraState): boolean =>
+  Math.abs(a.target.x - b.target.x) < VIEW_EPSILON &&
+  Math.abs(a.target.y - b.target.y) < VIEW_EPSILON &&
+  Math.abs(a.target.z - b.target.z) < VIEW_EPSILON &&
+  Math.abs(a.distance - b.distance) < VIEW_EPSILON &&
+  vecLength(vecSub(directionFromSpherical(a), directionFromSpherical(b))) < VIEW_EPSILON
 
 /** 镜头右方向（屏幕向右）与上方向（屏幕向上），由方位角 a 与极角 p 决定 */
 function cameraFrame(state: Pick<CameraState, 'azimuth' | 'polar'>): { right: Vec3; up: Vec3 } {
@@ -81,11 +95,13 @@ export class CameraRig {
     this.want = cloneState(this.now)
   }
 
-  /** 星图范围变化（重建场景、窗口宽高比变化）后调用：只把当前与目标的距离收进允许范围，其余不动 */
+  /**
+   * 星图范围变化（重建场景、窗口宽高比变化）后调用：只把目标值的距离收进允许范围，其余不动。
+   * 当前值不硬钳——它经平滑自己跟上去，镜头停在最远处、包围球缩小时就不会先跳一下。
+   */
   setBounds(bounds: CameraRigBounds): void {
     this.bounds = { ...bounds }
     this.want.distance = this.clampDistance(this.want.distance)
-    this.now.distance = this.clampDistance(this.now.distance)
   }
 
   /** 镜头视场角（弧度）与画面宽高比：朝指针缩放时换算屏幕上的偏移用 */
@@ -107,6 +123,11 @@ export class CameraRig {
   /** 看原点的默认全景视角 */
   overviewState(): CameraState {
     return overviewStateFor(this.bounds)
+  }
+
+  /** 目标值是否就是当前的全景状态（用户没有把镜头从全景挪开）；方位角差 2π 的整数倍也算 */
+  isAtOverview(): boolean {
+    return sameView(this.want, this.overviewState())
   }
 
   /** 当前距离相对全景距离的比例：越小镜头越近 */
@@ -150,7 +171,7 @@ export class CameraRig {
   pan(dxPx: number, dyPx: number): void {
     this.stopFlight()
     const { right, up } = cameraFrame(this.want)
-    // 距离取当前值：按用户实际看到的远近来换算
+    // 距离取当前值（用户实际看到的远近）；右、上方向取目标值的方位角与极角
     const scale = this.now.distance * CAMERA.panFactor
     const moved = vecAdd(this.want.target, vecScale(up, dyPx * scale))
     this.want.target = this.limitTarget(vecSub(moved, vecScale(right, dxPx * scale)))

@@ -59,7 +59,7 @@ export const DILATION = {
   hoverLockSeconds: 0.15, // 悬停星球时，速度倍率指数平滑降到 0 的时间常数（秒）
 }
 
-// 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 无单位）
+// 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 与 orbitSamplePoints 无单位）
 export const PICKING = {
   planetMinPx: 16, // 星球最小可点半径（像素，太小也能点中）
   planetScale: 1.25, // 可点半径 = 渲染半径 × 该系数（无单位）
@@ -68,6 +68,7 @@ export const PICKING = {
   dragThresholdPx: 8, // 鼠标：位移超过该值判定为拖拽而非点击（像素）
   touchDragThresholdPx: 12, // 触屏：位移超过该值判定为拖拽而非点击（像素）
   dropTargetPx: 120, // 拖放时判定吸附目标的距离（像素）
+  orbitSamplePoints: 8, // 轨道盘在屏幕上的半径取最外环上这么多采样点的屏幕距离的最大值
 }
 
 // 标注布局常量：候选门槛与避让参数（单位：像素；其余无单位）

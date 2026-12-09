@@ -3,7 +3,7 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, LAYOUT } from '../settings'
+import { CAMERA, LAYOUT, PICKING } from '../settings'
 import { vec3, type Vec3 } from '../core/vec'
 import type { ClusterScreen, Pick, PlanetScreen, ScreenPoint } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
@@ -40,14 +40,17 @@ export interface SceneData {
   now: number
 }
 
-/** 调试信息：浏览器控制台里读镜头、悬停与各个星团/星球的世界位置和屏幕位置 */
+/**
+ * 调试信息：浏览器控制台里读镜头、悬停与各个星团/星球的世界位置和屏幕位置。
+ * behind 为 true 的条目在镜头背后，它的 screen 三项都是 0。
+ */
 export interface StarMapDebug {
   camera: CameraState
   zoomRatio: number
   flying: boolean
   hover: Pick
-  clusters: Array<{ id: number; name: string; position: Vec3; radius: number; screen: { x: number; y: number; radius: number } }>
-  planets: Array<{ id: number; name: string; clusterId: number; position: Vec3; orbitRadius: number; screen: { x: number; y: number; radius: number } }>
+  clusters: Array<{ id: number; name: string; position: Vec3; radius: number; behind: boolean; screen: { x: number; y: number; radius: number } }>
+  planets: Array<{ id: number; name: string; clusterId: number; position: Vec3; orbitRadius: number; behind: boolean; screen: { x: number; y: number; radius: number } }>
 }
 
 interface StatusVisual {
@@ -357,7 +360,8 @@ export class StarScene {
       })
     })
 
-    // 以实际星团为准算包围球（网格可能有空位），避免画面偏斜
+    // 包围球的球心固定在原点，半径取到最远的星团：保证全景里不会有星团被裁掉。
+    // 按实际星团算，而不是按网格的行列数——网格可能有空位
     let extent = 0
     for (const cluster of this.clusters.values()) {
       extent = Math.max(extent, cluster.center.length() + cluster.radius)
@@ -550,16 +554,23 @@ export class StarScene {
     }
   }
 
-  /** 悬停星球在屏幕上的位置（CSS 像素）与当前文案；星球已不在场景里时返回 null */
+  /**
+   * 悬停星球在屏幕上的位置（CSS 像素）与当前文案；
+   * 星球已不在场景里、或者在镜头背后时返回 null。
+   */
   planetScreen(id: number): { x: number; y: number; name: string; status: ConnectionStatus } | null {
     const node = this.planets.get(id)
     if (!node) return null
     this.syncCamera()
     const point = this.project(node.group.getWorldPosition(new THREE.Vector3()), 0)
+    if (!point) return null
     return { x: point.x, y: point.y, name: node.name, status: node.status }
   }
 
-  /** 星球与星团在屏幕上的位置（CSS 像素）、视图深度与渲染半径（像素） */
+  /**
+   * 星球与星团在屏幕上的位置（CSS 像素）、视图深度与渲染半径（像素）。
+   * 只返回镜头前方的目标：镜头背后的投影是镜像位置，进了拾取会点错。
+   */
   screenPoints(): { planets: PlanetScreen[]; clusters: ClusterScreen[] } {
     this.syncCamera()
     const point = new THREE.Vector3()
@@ -567,22 +578,26 @@ export class StarScene {
     const planets: PlanetScreen[] = []
     for (const node of this.planets.values()) {
       node.group.getWorldPosition(point)
-      planets.push({ id: node.id, ...this.project(point, PLANET_RADIUS * node.group.scale.x) })
+      const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
+      if (projected) planets.push({ id: node.id, ...projected })
     }
 
     const clusters: ClusterScreen[] = []
     for (const cluster of this.clusters.values()) {
       cluster.core.getWorldPosition(point)
       const center = this.project(point, 0)
-      // 轨道盘半径：核心到最外环上 8 个采样点的屏幕距离的最大值
+      // 核心在镜头背后：整个星团都不返回
+      if (!center) continue
+
+      // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算）
       let radius = 0
-      for (let i = 0; i < 8; i++) {
-        const angle = (i / 8) * Math.PI * 2
+      for (let i = 0; i < PICKING.orbitSamplePoints; i++) {
+        const angle = (i / PICKING.orbitSamplePoints) * Math.PI * 2
         cluster.group.localToWorld(
           point.set(Math.cos(angle) * cluster.orbitRadius, 0, Math.sin(angle) * cluster.orbitRadius)
         )
         const edge = this.project(point, 0)
-        radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
+        if (edge) radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
       }
       clusters.push({ id: cluster.id, x: center.x, y: center.y, depth: center.depth, radius })
     }
@@ -624,11 +639,18 @@ export class StarScene {
     return { overviewDistance: this.overviewDistance(), mapRadius: this.mapRadius }
   }
 
-  /** 调试信息：镜头取自挂上来的镜头状态机（没挂时按全景视角报） */
+  /**
+   * 调试信息：镜头取自挂上来的镜头状态机（没挂时按全景视角报）。
+   * 对象全部列出（包括镜头背后的），镜头背后的条目 behind 为 true、屏幕位置给 0。
+   */
   debugState(): StarMapDebug {
     const points = this.screenPoints()
     const planetScreens = new Map(points.planets.map(point => [point.id, point]))
     const clusterScreens = new Map(points.clusters.map(point => [point.id, point]))
+    // 镜头背后的对象不在 screenPoints() 里，屏幕位置按约定给 0
+    const toScreen = (point: { x: number; y: number; radius: number } | undefined) =>
+      point ? { x: point.x, y: point.y, radius: point.radius } : { x: 0, y: 0, radius: 0 }
+    const point = new THREE.Vector3()
 
     const clusters: StarMapDebug['clusters'] = []
     for (const cluster of this.clusters.values()) {
@@ -637,12 +659,12 @@ export class StarScene {
         name: cluster.name,
         position: vec3(cluster.center.x, cluster.center.y, cluster.center.z),
         radius: cluster.radius,
-        screen: clusterScreens.get(cluster.id) ?? { x: 0, y: 0, radius: 0 }
+        behind: this.viewDepth(cluster.core.getWorldPosition(point)) <= 0,
+        screen: toScreen(clusterScreens.get(cluster.id))
       })
     }
 
     const planets: StarMapDebug['planets'] = []
-    const point = new THREE.Vector3()
     for (const node of this.planets.values()) {
       node.group.getWorldPosition(point)
       planets.push({
@@ -651,7 +673,8 @@ export class StarScene {
         clusterId: node.clusterId,
         position: vec3(point.x, point.y, point.z),
         orbitRadius: node.orbitRadius,
-        screen: planetScreens.get(node.id) ?? { x: 0, y: 0, radius: 0 }
+        behind: this.viewDepth(point) <= 0,
+        screen: toScreen(planetScreens.get(node.id))
       })
     }
 
@@ -832,18 +855,24 @@ export class StarScene {
     return { fovV, fovH: 2 * Math.atan(Math.tan(fovV / 2) * this.camera.aspect) }
   }
 
-  /** 保证镜头矩阵是最新的：渲染之外做投影或拾取之前先同步一次 */
+  /** 保证镜头矩阵是最新的：渲染之外做投影或拾取之前先同步一次（Camera.updateMatrixWorld 会一并更新 matrixWorldInverse） */
   private syncCamera(): void {
     this.camera.updateMatrixWorld()
-    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
+  }
+
+  /** 世界坐标点的视图深度（越小越靠前）；不大于 0 表示在镜头背后 */
+  private viewDepth(point: THREE.Vector3): number {
+    return -this.tmpView.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
   }
 
   /**
    * 世界坐标 → 屏幕坐标（CSS 像素，与画布同原点）；point 会被改写。
-   * depth 是视图深度（越小越靠前，不大于 0 表示在镜头背后），radius 是 worldRadius 在屏幕上的像素半径。
+   * depth 是视图深度（越小越靠前），radius 是 worldRadius 在屏幕上的像素半径。
+   * 点在镜头背后时返回 null：那时的投影是镜像位置，没有意义。
    */
-  private project(point: THREE.Vector3, worldRadius: number): ScreenPoint & { radius: number } {
-    const depth = -this.tmpView.copy(point).applyMatrix4(this.camera.matrixWorldInverse).z
+  private project(point: THREE.Vector3, worldRadius: number): (ScreenPoint & { radius: number }) | null {
+    const depth = this.viewDepth(point)
+    if (depth <= 0) return null
     point.project(this.camera)
     const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     const pixelsPerUnit = this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))

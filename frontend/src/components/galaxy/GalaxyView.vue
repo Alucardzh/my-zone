@@ -184,7 +184,7 @@ let rafId = 0
 let lastTime = 0
 let resizeObserver: ResizeObserver | null = null
 
-// 当前悬停的目标（星球或星团）；只有悬停星球时才出提示
+// 当前悬停的目标：现在只有星球会留在这里（星团的悬停在 Task 11 接入），提示也只在悬停星球时出现
 let hover: Pick = null
 
 // 拖拽 / 点击状态
@@ -201,10 +201,17 @@ const pointer = {
 }
 let dropClusterId: number | null = null
 
-// 重建场景，并保持原来的镜头意图：聚焦中的星团还在就继续聚焦，否则回全景。
-// 首次构建时镜头状态机按当时的星图范围创建，镜头直接就位；之后的重建用飞行过去。
+// 重建场景后的镜头规则（保留用户的镜头意图）：
+// 1. 重建之前停在全景上 → 飞到新的全景（空星图里新建第一个分类时，镜头才不会贴在它上面）；
+// 2. 聚焦中的星团还在 → 飞到它的位置；
+// 3. 其余情况镜头保持不动，只靠每帧的 setBounds 把目标距离收进新的范围。
+// 首次构建时镜头状态机按当时的星图范围创建，镜头直接就位。
 const rebuild = () => {
   if (!scene) return
+
+  // 「是不是停在全景上」要拿重建前的全景状态来比，所以在重建场景之前先记下来
+  const wasOverview = rig?.isAtOverview() ?? false
+
   scene.setData(buildSceneData())
   scene.setDimmed(searchKeepIds())
 
@@ -221,10 +228,14 @@ const rebuild = () => {
     scene.rig = rig
     rig.setLens((scene.camera.fov * Math.PI) / 180, scene.camera.aspect)
     rig.jumpTo(view.state)
-  } else {
+  } else if (view.clusterId !== null || wasOverview) {
+    // 聚焦的星团还在：飞到它那里；之前停在全景：此时 view.state 就是新的全景
     rig.flyTo(view.state)
   }
-  // 聚焦中的星团已经不在了：清掉聚焦状态（「回到全景」按钮随之消失）
+  // 其余情况不在这里动镜头：目标距离由每帧的 setBounds 收进新的范围
+  //
+  // 聚焦中的星团已经不在了：清掉聚焦状态，「回到全景」按钮随之消失。
+  // 这次清空会触发 focusedCategoryId 的监听，镜头顺路飞回全景（原本聚焦的对象没了，没有可保留的意图）
   if (view.clusterId === null && uiStore.focusedCategoryId !== null) uiStore.focusCategory(null)
 }
 
@@ -385,7 +396,7 @@ const onPointerUp = (event: PointerEvent) => {
   canvasRef.value?.releasePointerCapture(event.pointerId)
 
   if (pointer.dragging && pointer.dragCandidateId !== null) {
-    // 落点必须先取出：applyDrop 读取的是拖拽过程中算出的目标星团
+    // 落点要在清状态之前取出来：applyDrop 要用的是松开那一刻的目标星团
     const websiteId = pointer.dragCandidateId
     const targetClusterId = dropClusterId
     scene?.endDrag()
