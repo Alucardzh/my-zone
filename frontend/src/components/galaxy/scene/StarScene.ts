@@ -649,10 +649,12 @@ export class StarScene {
       if (!center) continue
 
       // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算），
-      // 镜头前方的采样点一个都没有时为 0，只剩核心的可点范围。
+      // 镜头前方的采样点一个都没有时为 0，这时只剩核心自己的屏幕半径。
       // 再封顶到「聚焦这个星团时轨道盘在屏幕上的半径」：镜头贴近轨道面时，刚好在镜头前方的采样点
       // 会投影到画面外很远，不封顶的话整屏都算落在轨道盘里。聚焦时镜头正对轨道面，各采样点的视图深度
-      // 都等于核心的，封顶恰好等于原来的值，不会削掉正常的轨道盘
+      // 都等于核心的，封顶恰好等于原来的值，不会削掉正常的轨道盘。
+      // 封顶之后还要保证不小于核心自己的屏幕半径：镜头比聚焦距离更近时核心在屏幕上比封顶值还大，
+      // 只按封顶算的话核心看得见的外圈点不下去；比聚焦距离远时核心的屏幕半径小于封顶值，结果不变
       let radius = 0
       for (let i = 0; i < PICKING.orbitSamplePoints; i++) {
         const angle = (i / PICKING.orbitSamplePoints) * Math.PI * 2
@@ -662,7 +664,10 @@ export class StarScene {
         const edge = this.project(point, 0)
         if (edge) radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
       }
-      radius = Math.min(radius, cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)))
+      radius = Math.max(
+        cluster.coreRadius * this.pixelsPerUnit(center.depth),
+        Math.min(radius, cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)))
+      )
       clusters.push({ id: cluster.id, x: center.x, y: center.y, depth: center.depth, radius })
     }
 
