@@ -37,11 +37,11 @@ export const CAMERA = {
   inertiaKeepPerSecond: 0.02, // 松手后惯性每秒保留的比例（0–1）
   panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
   minDistance: 3, // 镜头最近距离（世界单位）
-  maxDistanceFactor: 1.6, // 镜头最远距离 = 布局总半径 × 该因子（无单位）
-  targetLimit: 1.3, // 目标点偏移限制（× 星团半径，防止平移出星团）
+  maxDistanceFactor: 1.6, // 镜头最远距离 = 全景距离 × 该因子（无单位）
+  targetLimit: 1.3, // 目标点离星图中心的最远距离 = 全图包围球半径 × 该因子（防止平移出星图）
   defaultPolarDeg: 62, // 默认极角（度）
   defaultAzimuthDeg: -35, // 默认方位角（度）
-  focusFill: 0.7, // 聚焦单个星团时目标占视口高度的比例（0–1）
+  focusFill: 0.7, // 聚焦单个星团时，星团占视口较短一边的比例（0–1）
   overviewPadding: 1.05, // 全景取景时布局外扩边距系数（无单位）
   flightSeconds: 1.2, // 镜头飞行（聚焦/全景过渡）时长（秒）
 }
@@ -56,7 +56,7 @@ export const DILATION = {
   iconFar: 0.5, // 远处星球图标的不透明度（0–1）
   iconNear: 1, // 贴近时星球图标的不透明度（0–1）
   hoverClusterTimeScale: 0.15, // 悬停星团时的时间流速（1 = 原速）
-  hoverLockSeconds: 0.15, // 悬停锁定时长（秒，防止扫过时闪烁）
+  hoverLockSeconds: 0.15, // 悬停星球时，速度倍率指数平滑降到 0 的时间常数（秒）
 }
 
 // 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 无单位）
