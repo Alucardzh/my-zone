@@ -850,17 +850,19 @@ git commit -m "星图阶段1：可自由环绕、朝指针推进的镜头"
 
 **Files:**
 - Create: `frontend/src/components/galaxy/accents.ts`
-- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`frontend/src/components/layout/Sidebar.vue`
+- Modify: `scene/StarScene.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`frontend/src/components/layout/Sidebar.vue`、`settings.ts`
 
 **Interfaces:**
 - Consumes: Task 6 的 `layoutStarMap`、`rankClusters`、`ClusterSpec`、`hashUnit`；Task 7 的 `sphericalFromDirection`、`clampPolar`、`CAMERA`。
 - Produces: `accents.ts` 导出 `ACCENTS`（现有的八个颜色）和 `accentForCategory(id: number): string` = `ACCENTS[Math.floor(hashUnit(id, 7) * 8) % 8]`。
+- Produces（`settings.ts`）：`LAYOUT` 加 `mapMinRadius: 16`；新增一组 `RENDER = { homeStarColor: 0xfff1d6, homeStarHaloScale: 4, homeStarHaloOpacity: 0.85, routeBaseOpacity: 0.08, routeHeatOpacity: 0.3, coreDropScale: 1.5 }`（Task 14 往这一组里补其余的渲染参数）。
 - `StarScene` 的变化：
   - `setData` 用星图布局替换网格：对**全部**分类生成 `ClusterSpec`（`radius = clusterRadius(该分类的星球数)`、`heat = Σ decayHeat(星球)`、`sortOrder`、`planetCount`、`visible`），`layoutStarMap` 后把星团组摆到 `position`。隐藏的星团整组 `visible = false`，不参与拾取。
   - 星团核心的半径改用 `coreRadius(星球数)`（取代原来固定的 1.4 倍缩放），呼吸发光的效果保留。
   - 星团的轨道面垂直于航线：`axis = placement.direction`，用 `axis` 构造两个正交基向量 `u`、`v`（`axis` 接近 `(0, ±1, 0)` 时用 `(1, 0, 0)` 起手），星球位置 = `cos(angle) × r × u + sin(angle) × r × v + 浮动 × axis`。可以给每个星团加一个由 `hashUnit(id, 11)` 决定的固定小倾角（不超过 25°），让轨道面朝向更有变化。
-  - 新增主星（原点处，半径 `LAYOUT.homeStarRadius`，暖白色自发光球加一个小的光晕精灵）和航线（每个可见星团一条从原点到核心的细线，颜色取星团主色，不透明度 `0.08 + 0.3 × 热度占比`，热度占比 = 该星团热度 ÷ 最热星团热度，没有热度时全部取 0.08）。
-  - `overviewDistance()`、`bounds()` 的包围球 = 各可见星团的 `|position| + radius` 的最大值。
+  - 新增主星（原点处，半径 `LAYOUT.homeStarRadius`，暖白色自发光球加一个小的光晕精灵）和航线（每个可见星团一条从原点到核心的细线，颜色取星团主色，不透明度 `0.08 + 0.3 × 热度占比`，热度占比 = 该星团热度 ÷ 最热星团热度，没有热度时全部取 0.08）。主星和它的光晕不受雾的影响（两种材质都设 `fog: false`）：全景距离约 236 时雾会把主星染成灰色（浏览器检查发现）。航线照常受雾影响，作为纵深线索。
+  - `overviewDistance()`、`bounds()` 的包围球 = 各可见星团的 `|position| + radius` 的最大值，且不小于 `LAYOUT.mapMinRadius`（16）。没有星团时镜头也要退到能看见一颗大小适中的主星——浏览器检查发现，按下限 2.2 算，空星图（新账号第一次打开就是这样）里主星占满整屏。
+  - `GalaxyView.vue` 的空状态提示（图标、「还没有星团」、操作说明）加一层半透明深色圆角底：它盖在主星上，不加底时浅色文字压在暖白色主星上读不出来。
   - `focusView(categoryId)`：`spherical = clampPolar(sphericalFromDirection(placement.direction))`（镜头停在星团外侧、沿航线回望主星），`distance = clusterRadius ÷ (focusFill × min(tan(fovV / 2), tan(fovH / 2)))`。全景用 `rig.overviewState()` 的方位角与极角（通过返回的 `state` 体现）。
   - `debugState()` 的每个星团增加 `rank: number`、`accent: string`。
 - `Sidebar.vue`：删掉手抄的 `ACCENTS` 与 `accentColor(index)`，改用 `accentForCategory(category.id)`。
@@ -875,7 +877,8 @@ git commit -m "星图阶段1：可自由环绕、朝指针推进的镜头"
   - 侧边栏每个分类前的圆点颜色，与 `debugState()` 里同 `id` 星团的 `accent` 一致（读取圆点的 `backgroundColor` 并转成十六进制比较）。
   - 截图里能看到中心的主星、每个星团一条连线通向主星；星团的轨道面朝向各不相同。
   - 聚焦一个星团并等飞行结束：`rig.current()` 对应的镜头位置 ≈ `position + direction × distance`（把 `spherical` 换算成方向后比较，误差 < 0.5），`camera.target` 等于 `position`。
-  - `?mock=small`：只有一个星团，位于 `R_min` 处；`?mock=empty`：只有主星，无异常。
+  - `?mock=small`：只有一个星团，位于 `R_min` 处；`?mock=empty`：只有主星，无异常，`bounds().mapRadius` 为 16，主星直径约 100 像素（1280 × 800），空状态提示读得出来。
+  - 全量数据（20 个分类）的全景里主星是暖白色，不是灰色。
 
 这个任务之后、Task 11 完成之前，编辑模式里拖动星球会不准（它还沿旧的水平面拖动），不用处理。
 
@@ -996,10 +999,10 @@ git commit -m "星图阶段1：DOM 标注图层与聚焦标牌"
 
 **Files:**
 - Create: `scene/effects.ts`、`scene/background.ts`
-- Modify: `scene/StarScene.ts`、`settings.ts`（加 `RENDER`）、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `scene/StarScene.ts`、`settings.ts`（给 `RENDER` 补键）、`frontend/src/components/galaxy/GalaxyView.vue`
 
 **Interfaces:**
-- Produces（`settings.ts`）：`RENDER = { pixelRatioMax: 1.5, bloomStrength: 0.9, bloomRadius: 0.6, bloomThreshold: 0.55, ambientIntensity: 0.25, starLightIntensity: 2.2, atmosphereScale: 1.12, atmosphereOpacity: 0.35, haloScale: 2.4, haloOpacityScale: 0.4, dustCount: 400, dustRadius: 160 }`
+- Produces（`settings.ts`）：`RENDER` 是 Task 10 建立的一组，这里补上 `{ pixelRatioMax: 1.5, bloomStrength: 0.9, bloomRadius: 0.6, bloomThreshold: 0.55, ambientIntensity: 0.25, starLightIntensity: 2.2, atmosphereScale: 1.12, atmosphereOpacity: 0.35, haloScale: 2.4, haloOpacityScale: 0.4, dustCount: 400, dustRadius: 160 }`；Task 10 的六个键（`homeStarColor`、`homeStarHaloScale`、`homeStarHaloOpacity`、`routeBaseOpacity`、`routeHeatOpacity`、`coreDropScale`）保持不动。
 - Produces（`scene/effects.ts`）：`createPostProcessing(renderer, scene, camera, width, height)` 返回 `{ render(): void; setSize(width, height): void; dispose(): void }`——`EffectComposer` + `RenderPass` + `UnrealBloomPass`（半分辨率）+ `OutputPass`；`renderer.toneMapping = ACESFilmicToneMapping`。
 - Produces（`scene/background.ts`）：`createBackground(scene: THREE.Scene)` 返回 `{ update(time: number): void; dispose(): void }`——三层星空（半径约 400 / 900 / 1600，大小和不透明度逐层递减，各自以不同慢速绕 Y 轴旋转）、8 团远处的星云精灵（叠加混合，不透明度 0.06–0.12）、`dustCount` 个在半径 `dustRadius` 内缓慢漂移的尘埃点。
 - `StarScene` 的变化：
