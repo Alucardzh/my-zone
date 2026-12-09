@@ -10,6 +10,8 @@ export interface WebsiteResponse {
   sort_order: number
   category_id?: number
   icon?: string
+  heat?: number
+  heat_at?: string | null
 }
 
 export interface WebsiteCreatePayload {
@@ -104,6 +106,21 @@ export const deleteWebsiteApi = async (websiteId: number): Promise<void> => {
     const error = await response.json()
     throw new Error(error.detail || '删除网站失败')
   }
+}
+
+// 上报网站访问（热度 +1），返回更新后的 { id, heat }
+export const visitWebsiteApi = async (websiteId: number): Promise<{ id: number; heat: number }> => {
+  const response = await fetch(`/api/websites/${websiteId}/visit`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  })
+
+  if (!response.ok) {
+    const error = await response.json()
+    throw new Error(error.detail || '上报访问失败')
+  }
+
+  return response.json()
 }
 
 // 导出收藏数据

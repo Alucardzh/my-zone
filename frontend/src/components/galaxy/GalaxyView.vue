@@ -1108,6 +1108,7 @@ const onPointerUp = (event: PointerEvent) => {
       if (uiStore.isEditMode) {
         emit('editWebsite', planet.website)
       } else {
+        void websitesStore.recordVisit(planet.website.id)
         window.open(websitesStore.getPreferredUrl(planet.website), '_blank')
       }
     }
@@ -1143,7 +1144,10 @@ const openPlanetMenu = (node: PlanetNode, x: number, y: number) => {
     {
       label: '打开网站',
       icon: 'open_in_new',
-      action: () => window.open(websitesStore.getPreferredUrl(website), '_blank')
+      action: () => {
+        void websitesStore.recordVisit(website.id)
+        window.open(websitesStore.getPreferredUrl(website), '_blank')
+      }
     }
   ]
 
@@ -1151,7 +1155,10 @@ const openPlanetMenu = (node: PlanetNode, x: number, y: number) => {
     items.push({
       label: '打开备用链接',
       icon: 'link',
-      action: () => window.open(website.back_url!, '_blank')
+      action: () => {
+        void websitesStore.recordVisit(website.id)
+        window.open(website.back_url!, '_blank')
+      }
     })
   }
 

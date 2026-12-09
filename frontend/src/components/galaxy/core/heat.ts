@@ -38,3 +38,20 @@ export function heatAfterClick(
 ): number {
   return decayHeat(heat, heatAt, now) + 1
 }
+
+// 时区后缀：Z/z，或 ±HH:MM / ±HHMM（ASCII 的 + 和 -）
+const TZ_SUFFIX_RE = /(?:[Zz]|[+-]\d{2}:?\d{2})$/
+
+/**
+ * 解析后端返回的 heat_at 时间戳为毫秒时间戳。
+ * 不带时区后缀的字符串按 UTC 兜底（后端正常返回的是带 +08:00 的时间戳）；
+ * 空值或解析不出来（NaN）时返回 null，不让 NaN 流进热度折算。
+ */
+export function parseHeatAt(value: string | null | undefined): number | null {
+  if (value === null || value === undefined) {
+    return null
+  }
+  const normalized = TZ_SUFFIX_RE.test(value) ? value : value + 'Z'
+  const parsed = Date.parse(normalized)
+  return Number.isNaN(parsed) ? null : parsed
+}

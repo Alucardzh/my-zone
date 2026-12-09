@@ -13,8 +13,10 @@ import {
   getWebsitesApi,
   createWebsiteApi,
   updateWebsiteApi,
-  deleteWebsiteApi
+  deleteWebsiteApi,
+  visitWebsiteApi
 } from '@/api/websites'
+import { heatAfterClick, parseHeatAt } from '@/components/galaxy/core/heat'
 import { handleApiError, rawFetch } from '@/api/common'
 
 // 表单/拖拽提交用的网站数据：back_url、description 允许 null，表示"清空该字段"
@@ -273,6 +275,33 @@ export const useWebsitesStore = defineStore('websites', () => {
     }
   }
 
+  // 记录一次访问：本地先按半衰期折算并累加本次点击立即生效，再上报后端取回权威值。
+  // 热度只是星图布局的参考，任何失败都吞掉：不回滚、不提示、不抛出，不影响打开网站。
+  const recordVisit = async (websiteId: number) => {
+    const index = websites.value.findIndex(site => site.id === websiteId)
+    if (index === -1) return
+
+    const previous = websites.value[index]
+    const heatAt = Date.now()
+    websites.value[index].heat = heatAfterClick(
+      previous.heat ?? 0,
+      parseHeatAt(previous.heat_at),
+      heatAt,
+    )
+    websites.value[index].heat_at = new Date(heatAt).toISOString()
+
+    try {
+      const result = await visitWebsiteApi(websiteId)
+      // await 之后重新按 id 定位：期间数据可能被刷新/删除
+      const current = websites.value.find(site => site.id === websiteId)
+      if (current) {
+        current.heat = result.heat
+      }
+    } catch {
+      // 上报失败不提示、不回滚
+    }
+  }
+
   // 加载分类数据
   const fetchCategories = async () => {
     isLoading.value = true
@@ -471,6 +500,7 @@ export const useWebsitesStore = defineStore('websites', () => {
     addWebsite,
     updateWebsite,
     deleteWebsite,
+    recordVisit,
     fetchCategories,
     fetchWebsites,
     initData,
