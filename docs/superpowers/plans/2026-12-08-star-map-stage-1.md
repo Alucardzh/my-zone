@@ -732,7 +732,7 @@ git commit -m "星图阶段1：场景拆出组件，镜头改由 CameraRig 驱�
 - Modify: `core/cameraRig.ts`、`core/__tests__/cameraRig.test.ts`、`frontend/src/components/galaxy/GalaxyView.vue`、`settings.ts`（`CAMERA` 加 `inertiaWindowSeconds`、`inertiaMaxRadPerSecond`）
 
 **Interfaces:**
-- Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——与 `pan` / `zoom` 同一口径：飞行进行中则取消飞行，没在飞行时在目标值上累加；`goal.azimuth −= dx × orbitSensitivity`；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，镜头升高、更俯视）。
+- Produces: `CameraRig.orbit(dxPx: number, dyPx: number)`——与 `pan` / `zoom` 同一口径：飞行进行中则取消飞行，没在飞行时在目标值上累加；`goal.azimuth += dx × orbitSensitivity`（向右拖，画面跟着手向右转——镜头绕到目标左边；与 `pan` 的方向一致）；`goal.polar = clampPolar(goal.polar − dy × orbitSensitivity)`（向下拖，画面跟手向下、镜头升高更俯视）。
 - 惯性：`orbit(dx, dy)` 立即把增量应用到目标值，并把这一笔记进「拖动中」的流水；`endOrbit()`（指针松开时调用）结束拖动，按最近 `inertiaWindowSeconds`（0.1 秒）内的增量之和 ÷ 这些帧的 `dt` 之和算出松手时的角速度（这段窗口里没有增量——按住停稳后松手——速度为 0），两个轴的速度分别封顶到 `inertiaMaxRadPerSecond`（4 rad/s）；之后 `update(dt)` 每帧 `goal.azimuth += 方位角速度 × dt`、极角同理（钳到 8°–172°，被钳住时极角速度归零），速度每秒乘 `inertiaKeepPerSecond`，绝对值小于 `0.02 rad/s` 时归零。**拖动中（调过 `orbit` 还没调 `endOrbit`）不滑行**；`stopInertia()` 取消拖动与余势（`pointercancel`、`lostpointercapture` 以及 `pan` / `zoom` / `flyTo` / `jumpTo` / `cancelFlight` 时都会调它）。`CAMERA` 增加这两个键。
 - `GalaxyView.vue` 的事件映射：
   - 左键拖空白处、以及普通模式下从星球上开始的拖动 → 环绕；编辑模式下从星球上开始的拖动仍是拖星球（Task 11 改造）。
@@ -748,7 +748,7 @@ git commit -m "星图阶段1：场景拆出组件，镜头改由 CameraRig 驱�
 it('orbit 按拖动量改变方位角', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
   rig.orbit(100, 0)
-  expect(rig.goal().azimuth).toBeCloseTo(-100 * CAMERA.orbitSensitivity)
+  expect(rig.goal().azimuth).toBeCloseTo(100 * CAMERA.orbitSensitivity)
 })
 it('极角被限制在 8°–172°', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
@@ -769,7 +769,7 @@ it('按住不动时不滑行；停稳后松手也没有余势', () => {
   const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
   rig.orbit(10, 0); rig.update(1 / 60); run(rig, 0.5)
   const a = rig.goal().azimuth
-  expect(a).toBeCloseTo(-10 * CAMERA.orbitSensitivity, 9)
+  expect(a).toBeCloseTo(10 * CAMERA.orbitSensitivity, 9)
   rig.endOrbit(); run(rig, 1)
   expect(rig.goal().azimuth).toBeCloseTo(a, 9)
 })
