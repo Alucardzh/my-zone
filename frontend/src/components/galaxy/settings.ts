@@ -25,3 +25,55 @@ export const LAYOUT = {
   relaxPush: 0.6,
   relaxSpring: 0.03,
 }
+
+// 轨道相机常量：视场角与交互灵敏度、极角限制、平滑与惯性、
+// 距离范围、默认视角、取景与飞行时长（角度单位为度，时长单位为秒）
+export const CAMERA = {
+  fov: 45, // 垂直视场角（度）
+  orbitSensitivity: 0.005, // 轨道旋转灵敏度（弧度/像素）
+  polarMinDeg: 8, // 极角下限（度，从 +Y 量起，防止翻到正上方穿帮）
+  polarMaxDeg: 172, // 极角上限（度，防止翻到正下方穿帮）
+  smoothRate: 10, // 镜头平滑跟随速率（1/秒）
+  inertiaKeepPerSecond: 0.02, // 松手后惯性每秒保留的比例（0–1）
+  panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
+  minDistance: 3, // 镜头最近距离（世界单位）
+  maxDistanceFactor: 1.6, // 镜头最远距离 = 布局总半径 × 该因子（无单位）
+  targetLimit: 1.3, // 目标点偏移限制（× 星团半径，防止平移出星团）
+  defaultPolarDeg: 62, // 默认极角（度）
+  defaultAzimuthDeg: -35, // 默认方位角（度）
+  focusFill: 0.7, // 聚焦单个星团时目标占视口高度的比例（0–1）
+  overviewPadding: 1.05, // 全景取景时布局外扩边距系数（无单位）
+  flightSeconds: 1.2, // 镜头飞行（聚焦/全景过渡）时长（秒）
+}
+
+// 时间膨胀常量：镜头接近星团时的时间流速与视觉过渡。
+// nearRadii/farRadii 以「镜头距离 ÷ 星团半径」的倍数为单位，其余为比例（无单位）
+export const DILATION = {
+  nearRadii: 3, // 接近区起点：距离 ≤ 星团半径的 3 倍时接近度为 1
+  farRadii: 12, // 接近区终点：距离 ≥ 星团半径的 12 倍时接近度为 0
+  nearTimeScale: 0.04, // 贴近时的时间流速（1 = 原速，越小越接近静止）
+  orbitLineNear: 0.22, // 贴近时轨道线的不透明度（0–1）
+  iconFar: 0.5, // 远处星球图标的不透明度（0–1）
+  iconNear: 1, // 贴近时星球图标的不透明度（0–1）
+  hoverClusterTimeScale: 0.15, // 悬停星团时的时间流速（1 = 原速）
+  hoverLockSeconds: 0.15, // 悬停锁定时长（秒，防止扫过时闪烁）
+}
+
+// 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 无单位）
+export const PICKING = {
+  planetMinPx: 16, // 星球最小可点半径（像素，太小也能点中）
+  planetScale: 1.25, // 可点半径 = 渲染半径 × 该系数（无单位）
+  planetPadPx: 4, // 可点半径在渲染半径之外的额外余量（像素）
+  clusterCorePx: 20, // 星团核心的命中半径（像素）
+  dragThresholdPx: 8, // 鼠标：位移超过该值判定为拖拽而非点击（像素）
+  touchDragThresholdPx: 12, // 触屏：位移超过该值判定为拖拽而非点击（像素）
+  dropTargetPx: 120, // 拖放时判定吸附目标的距离（像素）
+}
+
+// 标注布局常量：候选门槛与避让参数（单位：像素；其余无单位）
+export const LABELS = {
+  planetCandidateProximity: 0.3, // 星球标注成为候选所需的接近度门槛（0–1）
+  padding: 4, // 标注矩形避让时四周外扩的边距（像素）
+  fadeRate: 8, // 标注淡入/淡出速率（1/秒）
+  maxWidthPx: 220, // 标注文本的最大宽度（像素，超出截断）
+}
