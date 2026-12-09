@@ -161,7 +161,7 @@ class Website(Model):
 
     created_at = fields.DatetimeField(auto_now_add=True)
 
-    # 热度：随时间衰减的访问热度（星图布局用），heat_at 为上次点击时间（不带时区的 UTC）
+    # 热度：随时间衰减的访问热度（星图布局用），heat_at 为上次点击时间（项目时区的不带时区时间）
     heat = fields.FloatField(default=0)
     heat_at = fields.DatetimeField(null=True)
 

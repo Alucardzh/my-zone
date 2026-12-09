@@ -7,11 +7,10 @@
 """
 
 from typing import List, Optional
-from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
 from fastapi.responses import JSONResponse
 from app.db.models import Website, Category, User
-from app.heat import apply_heat_decay
+from app.heat import apply_heat_decay, local_now
 from app.schemas import WebsiteCreate, WebsiteUpdate, WebsiteOut, WebsiteVisitOut
 from app.security import get_current_user
 from app.tasks.websites import download_favicon
@@ -110,8 +109,8 @@ async def visit_website(
     record = await Website.get_or_none(id=website_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Website not found")
-    # 时间统一用不带时区的 UTC
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    # 时间统一用项目时区（Asia/Shanghai）的不带时区时间，与 Tortoise 读写口径一致
+    now = local_now()
     record.heat = apply_heat_decay(record.heat, record.heat_at, now) + 1
     record.heat_at = now
     await record.save()
