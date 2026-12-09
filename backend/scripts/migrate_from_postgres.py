@@ -465,7 +465,7 @@ def build_plan(source: Mapping[str, list[Row]], state: TargetState) -> Plan:
                 # 旧库对「同一用户同 URL」没有唯一约束，这种重复是可能出现的；源库按 id 排序读出，先读到的那条 id 小
                 plan.notes.append(
                     f"[websites] 跳过 {row['name']}（{row['url']}）：源库里前一条"
-                    f"（网站 id {existing_id}）是同一用户的同一个 URL，只保留 id 小的那条"
+                    f"是同一用户的同一个 URL，只保留源库 id 小的那条"
                 )
             else:
                 plan.notes.append(
@@ -773,6 +773,8 @@ def run(args: argparse.Namespace) -> None:
         # --apply 写之前先备份
         backup_path = backup_target(conn, sqlite_path) if args.apply else None
         plan, icons = merge(conn, source, icons_from, apply=args.apply)
+        if args.apply:
+            print("迁移已提交。")
     finally:
         conn.close()
 

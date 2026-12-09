@@ -296,7 +296,7 @@ proxies:
   ssh -N -L 15432:127.0.0.1:5432 用户名@服务器地址     # 本机
   ```
 
-  迁完把这两行重新注释掉。DSN 里的主机和端口写 `127.0.0.1:15432`。服务器上 5432 被别的数据库占着的话，把上面那一行里主机侧的端口（第二个数字）改成别的，SSH 隧道那一行里 `127.0.0.1:` 后面的端口跟着改成一样的。
+  迁完把这两行重新注释掉。DSN 里的主机和端口写 `127.0.0.1:15432`。服务器上 5432 被别的数据库占着的话，把上面那一行里主机侧的端口，也就是 `127.0.0.1:` 后面紧跟的那个 `5432` 改成别的，SSH 隧道那一行里 `127.0.0.1:` 后面的端口跟着改成一样的。
 - **`pg_dump` 导出，恢复到一个连得到的 PostgreSQL**（比如本机的开发库）再迁移：
 
   ```bash
@@ -309,13 +309,14 @@ proxies:
 
   ```bash
   read -rs MYNAVI_PG_DSN     # 在服务器上、编排文件所在的目录执行：粘贴 DSN 后回车，屏幕不回显
-  (umask 077; printf '%s' "$MYNAVI_PG_DSN" > /tmp/my_navi_pg_dsn)
+  DSN_FILE=$(mktemp)         # 新建一个只有自己能读的临时文件
+  printf '%s' "$MYNAVI_PG_DSN" > "$DSN_FILE"
   unset MYNAVI_PG_DSN
-  docker-compose exec -e MYNAVI_PG_DSN="$(cat /tmp/my_navi_pg_dsn)" \
+  docker-compose exec -e MYNAVI_PG_DSN="$(cat "$DSN_FILE")" \
     api /root/.venv/bin/python scripts/migrate_from_postgres.py            # 先演练
-  docker-compose exec -e MYNAVI_PG_DSN="$(cat /tmp/my_navi_pg_dsn)" \
+  docker-compose exec -e MYNAVI_PG_DSN="$(cat "$DSN_FILE")" \
     api /root/.venv/bin/python scripts/migrate_from_postgres.py --apply    # 确认无误再正式迁移
-  rm /tmp/my_navi_pg_dsn
+  rm "$DSN_FILE"
   ```
 
   编排文件里的 `env_file` 会把 `.env` 里的变量带进容器环境，`POSTGRES_SQLITE_DB_PATH` 在这里自动生效，不用另外传。如果提示找不到 `/root/.venv/bin/python`，说明这个镜像不是用仓库的 Dockerfile 构建的，改用前两种做法。
