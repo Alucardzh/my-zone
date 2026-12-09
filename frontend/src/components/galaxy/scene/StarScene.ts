@@ -4,7 +4,12 @@
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
 import { CAMERA, LAYOUT, PICKING } from '../settings'
+import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
+import { clusterRadius, coreRadius } from '../core/clusterOrbits'
+import { decayHeat } from '../core/heat'
+import { layoutStarMap, type ClusterSpec } from '../core/starMapLayout'
+import { clampPolar, sphericalFromDirection } from '../core/spherical'
 import type { ClusterScreen, Pick, PlanetScreen, ScreenPoint } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import {
@@ -42,6 +47,7 @@ export interface SceneData {
 
 /**
  * 调试信息：浏览器控制台里读镜头、悬停与各个星团/星球的世界位置和屏幕位置。
+ * 只列显示着的星团和它们的星球：隐藏的分类只占位，不画也不参与拾取。
  * behind 为 true 的条目在镜头背后，它的 screen 三项都是 0。
  */
 export interface StarMapDebug {
@@ -49,7 +55,19 @@ export interface StarMapDebug {
   zoomRatio: number
   flying: boolean
   hover: Pick
-  clusters: Array<{ id: number; name: string; position: Vec3; radius: number; behind: boolean; screen: { x: number; y: number; radius: number } }>
+  clusters: Array<{
+    id: number
+    name: string
+    // 星团核心的世界坐标
+    position: Vec3
+    radius: number
+    // 按热度排出的名次，0 = 离主星最近
+    rank: number
+    // 星团主色（#rrggbb），与侧边栏里该分类前的圆点同色
+    accent: string
+    behind: boolean
+    screen: { x: number; y: number; radius: number }
+  }>
   planets: Array<{ id: number; name: string; clusterId: number; position: Vec3; orbitRadius: number; behind: boolean; screen: { x: number; y: number; radius: number } }>
 }
 
@@ -80,8 +98,7 @@ const statusVisual = (status: ConnectionStatus): StatusVisual => {
   }
 }
 
-// 网格布局：星团按行列排在地上，星球按环排在星团里
-const ACCENTS = ['#f59e0b', '#38bdf8', '#a78bfa', '#f472b6', '#34d399', '#fb7185', '#60a5fa', '#facc15']
+// 星团里的环：星球按环排在星团里（Task 12 会换成 core 的 assignOrbits / ringRadius）
 const RING_BASE = 3.7
 const RING_GAP = 2.9
 
@@ -98,6 +115,19 @@ const packRings = (count: number): number[] => {
   }
   return rings
 }
+
+// 主星：原点处的暖白色发光球加一圈小光晕（设计：小而亮，泛光不能盖住最近的星团）。
+// 光晕精灵的边长 = 主星半径 × HOME_HALO_SCALE
+const HOME_STAR_COLOR = 0xfff1d6
+const HOME_HALO_SCALE = 4
+const HOME_HALO_OPACITY = 0.85
+
+// 航线不透明度 = 基础值 + 热度加成 × 热度占比（该星团热度 ÷ 最热星团热度）
+const ROUTE_BASE_OPACITY = 0.08
+const ROUTE_HEAT_OPACITY = 0.3
+
+// 拖拽落点的星团核心：在它本来的半径上放大到这个倍数
+const CORE_DROP_SCALE = 1.5
 
 interface PlanetNode {
   id: number
@@ -125,14 +155,21 @@ interface PlanetNode {
 interface ClusterNode {
   id: number
   name: string
+  // group.visible 为 false 表示这个分类被隐藏：整组只是占位，不显示、不拾取、不计入包围球、不画航线
   group: THREE.Group
   core: THREE.Mesh
   coreMaterial: THREE.MeshStandardMaterial
+  // 核心的基准半径（随星球数变大）
+  coreRadius: number
   center: THREE.Vector3
+  // 轨道面在世界坐标里的法向（也就是这个星团的航线方向），轨道盘拾取按它求交
+  axis: THREE.Vector3
   // 星团包围半径（最外环之外再留一圈余量）
   radius: number
   // 最外环的半径，也就是轨道盘的大小；没有星球时为 0
   orbitRadius: number
+  // 按热度排出的名次，0 = 离主星最近
+  rank: number
   accent: string
 }
 
@@ -158,10 +195,15 @@ export class StarScene {
   private readonly raycaster = new THREE.Raycaster()
   private readonly ndc = new THREE.Vector2()
   private readonly galaxyPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  private readonly tmpPlane = new THREE.Plane()
   private readonly tmpColor = new THREE.Color()
   private readonly tmpVector = new THREE.Vector3()
   private readonly tmpVector2 = new THREE.Vector3()
   private readonly tmpView = new THREE.Vector3()
+  // 星团组的局部 Y 轴：轨道环与星球所在的局部 XZ 平面的法向
+  private readonly localUp = new THREE.Vector3(0, 1, 0)
+  // 原点：主星所在，也是每条航线的起点
+  private readonly origin = new THREE.Vector3(0, 0, 0)
 
   private readonly planets = new Map<number, PlanetNode>()
   private readonly clusters = new Map<number, ClusterNode>()
@@ -238,42 +280,67 @@ export class StarScene {
     this.camera.updateProjectionMatrix()
   }
 
-  /** 整体重建（先释放旧对象）：可见的分类各成一个星团，按网格排布 */
+  /**
+   * 整体重建（先释放旧对象）：主星在原点，每个分类一个星团摆进三维星图（越热的离主星越近），
+   * 每个显示着的星团一条航线连到主星。
+   */
   setData(data: SceneData): void {
     this.clearObjects()
 
-    const categories = data.categories.filter(category => category.visible)
-    const layouts = categories.map((category, index) => {
+    // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动。
+    // 星团热度 = 里面各星球折算到现在的热度之和；主色只由分类 id 决定
+    const layouts = data.categories.map(category => {
       const sites = data.websites
         .filter(site => site.categoryId === category.id)
         .sort((a, b) => b.sortOrder - a.sortOrder)
-      const rings = packRings(sites.length)
-      const radius = rings.length === 0 ? 3 : RING_BASE + (rings.length - 1) * RING_GAP + 1.8
-      return { category, sites, rings, radius, accent: ACCENTS[index % ACCENTS.length] }
+      return {
+        category,
+        sites,
+        rings: packRings(sites.length),
+        radius: clusterRadius(sites.length),
+        heat: sites.reduce((sum, site) => sum + decayHeat(site.heat, site.heatAt, data.now), 0),
+        accent: accentForCategory(category.id)
+      }
     })
+    const specs: ClusterSpec[] = layouts.map(layout => ({
+      id: layout.category.id,
+      radius: layout.radius,
+      heat: layout.heat,
+      sortOrder: layout.category.sortOrder,
+      planetCount: layout.sites.length,
+      visible: layout.category.visible
+    }))
+    const placementById = new Map(layoutStarMap(specs).map(placement => [placement.id, placement] as const))
+    // 航线的热度占比 = 该星团热度 ÷ 最热星团热度；全都没有热度时（maxHeat 为 0）一律取 0
+    const maxHeat = Math.max(0, ...specs.map(spec => spec.heat))
 
-    const cols = Math.max(1, Math.ceil(Math.sqrt(layouts.length)))
-    const rows = Math.max(1, Math.ceil(layouts.length / cols))
-    const maxRadius = layouts.reduce((max, layout) => Math.max(max, layout.radius), 3)
-    const spacing = maxRadius * 2 + 7
+    this.createHomeStar()
 
-    layouts.forEach((layout, index) => {
-      const col = index % cols
-      const row = Math.floor(index / cols)
-      const center = new THREE.Vector3(
-        (col - (cols - 1) / 2) * spacing,
-        0,
-        (row - (rows - 1) / 2) * spacing
-      )
+    layouts.forEach(layout => {
+      const placement = placementById.get(layout.category.id)
+      // 一定找得到：落位就是按这些分类算出来的
+      if (!placement) return
+      const { category, accent } = layout
+      const center = new THREE.Vector3(placement.position.x, placement.position.y, placement.position.z)
 
       const group = new THREE.Group()
       group.position.copy(center)
+      // 轨道面垂直于航线：组里的轨道环和星球都在局部 XZ 平面上，把局部 Y 轴（它的法向）对到
+      // 「主星 → 星团」的方向上，它们就自动落在这个轨道面上。方向接近 (0, -1, 0) 时最短弧不唯一，
+      // setFromUnitVectors 会自己挑一条确定的旋转轴，这里不用另造正交基
+      group.quaternion.setFromUnitVectors(
+        this.localUp,
+        this.tmpVector.set(placement.direction.x, placement.direction.y, placement.direction.z)
+      )
+      // 隐藏的分类只占位：整组留在原位，但不显示、不参与拾取、不计入包围球、不画航线
+      group.visible = category.visible
       this.rootGroup.add(group)
+      const axis = this.localUp.clone().applyQuaternion(group.quaternion)
 
       // 星云
       const nebulaMaterial = new THREE.SpriteMaterial({
         map: this.shared.haloTexture,
-        color: layout.accent,
+        color: accent,
         transparent: true,
         opacity: 0.2,
         blending: THREE.AdditiveBlending,
@@ -284,21 +351,22 @@ export class StarScene {
       nebula.scale.setScalar(layout.radius * 3.4)
       group.add(nebula)
 
-      // 星团核心
+      // 星团核心：半径随星球数变大
       const coreMaterial = new THREE.MeshStandardMaterial({
-        color: layout.accent,
-        emissive: layout.accent,
+        color: accent,
+        emissive: accent,
         emissiveIntensity: 1.25,
         roughness: 0.35
       })
       this.disposables.push(coreMaterial)
       const core = new THREE.Mesh(this.shared.coreGeometry, coreMaterial)
-      core.scale.setScalar(1.4)
+      const baseCoreRadius = coreRadius(layout.sites.length)
+      core.scale.setScalar(baseCoreRadius)
       group.add(core)
 
       const coreHaloMaterial = new THREE.SpriteMaterial({
         map: this.shared.haloTexture,
-        color: layout.accent,
+        color: accent,
         transparent: true,
         opacity: 0.85,
         blending: THREE.AdditiveBlending,
@@ -325,7 +393,7 @@ export class StarScene {
         }
         const orbitGeometry = new THREE.BufferGeometry().setFromPoints(points)
         const orbitMaterial = new THREE.LineBasicMaterial({
-          color: layout.accent,
+          color: accent,
           transparent: true,
           opacity: 0.16
         })
@@ -343,30 +411,45 @@ export class StarScene {
         for (let i = 0; i < ringSize; i++) {
           const site = layout.sites[siteIndex++]
           if (!site) continue
-          this.createPlanet(site, group, layout.category.id, orbitRadius, (i / ringSize) * Math.PI * 2 + ringIndex * 0.8, orbitSpeed)
+          this.createPlanet(site, group, category.id, orbitRadius, (i / ringSize) * Math.PI * 2 + ringIndex * 0.8, orbitSpeed)
         }
       })
 
-      this.clusters.set(layout.category.id, {
-        id: layout.category.id,
-        name: layout.category.name,
+      // 航线：主星到星团核心的一条细线，越热的星团越亮
+      if (category.visible) {
+        const routeGeometry = new THREE.BufferGeometry().setFromPoints([this.origin, center])
+        const routeMaterial = new THREE.LineBasicMaterial({
+          color: accent,
+          transparent: true,
+          opacity: ROUTE_BASE_OPACITY + ROUTE_HEAT_OPACITY * (maxHeat > 0 ? layout.heat / maxHeat : 0)
+        })
+        this.disposables.push(routeGeometry, routeMaterial)
+        this.rootGroup.add(new THREE.Line(routeGeometry, routeMaterial))
+      }
+
+      this.clusters.set(category.id, {
+        id: category.id,
+        name: category.name,
         group,
         core,
         coreMaterial,
+        coreRadius: baseCoreRadius,
         center,
+        axis,
         radius: layout.radius,
         orbitRadius: layout.rings.length === 0 ? 0 : RING_BASE + (layout.rings.length - 1) * RING_GAP,
-        accent: layout.accent
+        rank: placement.rank,
+        accent
       })
     })
 
-    // 包围球的球心固定在原点，半径取到最远的星团：保证全景里不会有星团被裁掉。
-    // 按实际星团算，而不是按网格的行列数——网格可能有空位
+    // 包围球的球心固定在原点，半径取到最远的可见星团：保证全景里不会有星团被裁掉
     let extent = 0
     for (const cluster of this.clusters.values()) {
+      if (!cluster.group.visible) continue
       extent = Math.max(extent, cluster.center.length() + cluster.radius)
     }
-    // 没有可见星团时用一个最小的包围球兜底，保证全景距离大于 0
+    // 没有可见星团时用主星的半径兜底，保证全景距离大于 0
     this.mapRadius = Math.max(extent, LAYOUT.homeStarRadius)
   }
 
@@ -400,7 +483,8 @@ export class StarScene {
     // 星团核心呼吸 + 拖拽目标高亮
     for (const cluster of this.clusters.values()) {
       const isDropTarget = this.dropClusterId === cluster.id
-      const targetScale = isDropTarget ? 2.1 : 1.4
+      // 基准半径随星球数变大；拖拽落点在它上面再放大
+      const targetScale = cluster.coreRadius * (isDropTarget ? CORE_DROP_SCALE : 1)
       const current = cluster.core.scale.x
       cluster.core.scale.setScalar(current + (targetScale - current) * 0.15)
       cluster.coreMaterial.emissiveIntensity = 1.15 + Math.sin(time * 1.6 + cluster.center.x) * 0.25
@@ -484,7 +568,7 @@ export class StarScene {
     this.renderer.render(this.world, this.camera)
   }
 
-  /** 沿星球网格做射线检测；没碰到星球时，看指针射线打在星系平面上的点落在哪个星团里 */
+  /** 沿星球做射线检测；没碰到星球时，看指针射线落在哪个星团的轨道盘里 */
   pickByRay(ndcX: number, ndcY: number): Pick {
     this.syncCamera()
     this.raycaster.setFromCamera(this.ndc.set(ndcX, ndcY), this.camera)
@@ -493,14 +577,15 @@ export class StarScene {
       return { kind: 'planet', id: hits[0].object.userData.id as number }
     }
 
-    // 指针射线与星系平面（y=0）求交，用于星团级别的拾取
-    const point = new THREE.Vector3()
-    if (!this.raycaster.ray.intersectPlane(this.galaxyPlane, point)) return null
-
+    // 星团级别的拾取：射线与每个星团的轨道盘（过核心、法向为该星团 axis 的平面上的圆盘）求交，取盘内离核心最近的。
+    // 各个星团的轨道面朝向不同，所以逐个求交：射线与其中一个盘面平行（或者交点在镜头背后），不代表打不中别的星团
     let best: ClusterNode | null = null
     let bestDistance = Infinity
+    const point = new THREE.Vector3()
     for (const cluster of this.clusters.values()) {
-      const distance = Math.hypot(point.x - cluster.center.x, point.z - cluster.center.z)
+      if (!cluster.group.visible) continue
+      if (!this.raycaster.ray.intersectPlane(this.tmpPlane.setFromNormalAndCoplanarPoint(cluster.axis, cluster.center), point)) continue
+      const distance = point.distanceTo(cluster.center)
       if (distance <= cluster.radius + 1 && distance < bestDistance) {
         best = cluster
         bestDistance = distance
@@ -526,12 +611,13 @@ export class StarScene {
       node.group.position.set(point.x - home.center.x, 0, point.z - home.center.z)
     }
 
-    // 落点：离星球最近的星团
+    // 落点：离星球最近的星团（隐藏的星团只占位，不能当落点）
     let nearest: ClusterNode | null = null
     let nearestDistance = Infinity
     const dragPoint = new THREE.Vector3()
     node.group.getWorldPosition(dragPoint)
     for (const cluster of this.clusters.values()) {
+      if (!cluster.group.visible) continue
       const distance = Math.hypot(dragPoint.x - cluster.center.x, dragPoint.z - cluster.center.z)
       if (distance < nearestDistance) {
         nearest = cluster
@@ -577,6 +663,8 @@ export class StarScene {
 
     const planets: PlanetScreen[] = []
     for (const node of this.planets.values()) {
+      // 隐藏的星团整组不参与拾取，它的星球也不返回
+      if (!this.isShown(node)) continue
       node.group.getWorldPosition(point)
       const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
       if (projected) planets.push({ id: node.id, ...projected })
@@ -584,6 +672,7 @@ export class StarScene {
 
     const clusters: ClusterScreen[] = []
     for (const cluster of this.clusters.values()) {
+      if (!cluster.group.visible) continue
       cluster.core.getWorldPosition(point)
       const center = this.project(point, 0)
       // 核心在镜头背后：整个星团都不返回
@@ -606,22 +695,27 @@ export class StarScene {
   }
 
   /**
-   * 聚焦某个星团时的镜头状态（看星团中心、沿用默认的方位角与极角、距离让星团占满视口较短一边的 focusFill）。
-   * categoryId 为 null、或该星团不在场景里时回全景，此时 clusterId 为 null。
+   * 聚焦某个星团时的镜头状态：目标点是星团核心，镜头停在星团外侧、沿航线回望主星
+   * （方位角与极角取航线的方向，极角收进镜头能到的范围，所以镜头正对轨道面），
+   * 距离让星团占满视口较短一边的 focusFill。
+   * categoryId 为 null、该星团不在场景里、或者它被隐藏时回全景，此时 clusterId 为 null。
    */
   focusView(categoryId: number | null): { state: CameraState; clusterId: number | null } {
     const cluster = categoryId === null ? undefined : this.clusters.get(categoryId)
-    if (!cluster) {
+    if (!cluster || !cluster.group.visible) {
       return { state: overviewStateFor(this.bounds()), clusterId: null }
     }
 
     const { fovV, fovH } = this.lens()
     const distance = cluster.radius / (CAMERA.focusFill * Math.min(Math.tan(fovV / 2), Math.tan(fovH / 2)))
     const maxDistance = this.overviewDistance() * CAMERA.maxDistanceFactor
+    const { azimuth, polar } = sphericalFromDirection(cluster.axis)
     return {
       state: {
         ...overviewStateFor(this.bounds()),
         target: vec3(cluster.center.x, cluster.center.y, cluster.center.z),
+        azimuth,
+        polar: clampPolar(polar),
         distance: Math.min(Math.max(distance, CAMERA.minDistance), maxDistance)
       },
       clusterId: cluster.id
@@ -654,11 +748,14 @@ export class StarScene {
 
     const clusters: StarMapDebug['clusters'] = []
     for (const cluster of this.clusters.values()) {
+      if (!cluster.group.visible) continue
       clusters.push({
         id: cluster.id,
         name: cluster.name,
         position: vec3(cluster.center.x, cluster.center.y, cluster.center.z),
         radius: cluster.radius,
+        rank: cluster.rank,
+        accent: cluster.accent,
         behind: this.viewDepth(cluster.core.getWorldPosition(point)) <= 0,
         screen: toScreen(clusterScreens.get(cluster.id))
       })
@@ -666,6 +763,7 @@ export class StarScene {
 
     const planets: StarMapDebug['planets'] = []
     for (const node of this.planets.values()) {
+      if (!this.isShown(node)) continue
       node.group.getWorldPosition(point)
       planets.push({
         id: node.id,
@@ -705,6 +803,34 @@ export class StarScene {
   }
 
   // ============ 内部 ============
+  /** 主星：原点处的暖白色发光球加一圈小光晕；几何体用共享的单位球，半径靠缩放 */
+  private createHomeStar(): void {
+    // 不受灯光影响，自己发亮
+    const material = new THREE.MeshBasicMaterial({ color: HOME_STAR_COLOR })
+    this.disposables.push(material)
+    const star = new THREE.Mesh(this.shared.coreGeometry, material)
+    star.scale.setScalar(LAYOUT.homeStarRadius)
+    this.rootGroup.add(star)
+
+    const haloMaterial = new THREE.SpriteMaterial({
+      map: this.shared.haloTexture,
+      color: HOME_STAR_COLOR,
+      transparent: true,
+      opacity: HOME_HALO_OPACITY,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+    this.disposables.push(haloMaterial)
+    const halo = new THREE.Sprite(haloMaterial)
+    halo.scale.setScalar(LAYOUT.homeStarRadius * HOME_HALO_SCALE)
+    this.rootGroup.add(halo)
+  }
+
+  /** 星球所在的星团是否显示着：隐藏的分类只占位，整组不显示、不参与拾取 */
+  private isShown(node: PlanetNode): boolean {
+    return this.clusters.get(node.clusterId)?.group.visible === true
+  }
+
   private createPlanet(
     site: SceneWebsite,
     clusterGroup: THREE.Group,
@@ -733,7 +859,8 @@ export class StarScene {
     mesh.userData = { type: 'planet', id: site.id }
     mesh.rotation.x = 0.35
     group.add(mesh)
-    this.planetMeshes.push(mesh)
+    // 隐藏的星团整组不参与拾取，它的星球不进射线检测的名单
+    if (clusterGroup.visible) this.planetMeshes.push(mesh)
 
     const haloMaterial = new THREE.SpriteMaterial({
       map: this.shared.haloTexture,

@@ -54,7 +54,7 @@
       <!-- 分类列表 -->
       <nav class="flex-1 space-y-1 overflow-y-auto px-3 pb-3">
         <div
-          v-for="(category, index) in websitesStore.categories"
+          v-for="category in websitesStore.categories"
           :key="category.id"
           class="group relative"
         >
@@ -69,7 +69,7 @@
           >
             <span
               class="size-2.5 flex-shrink-0 rounded-full"
-              :style="{ backgroundColor: accentColor(index), boxShadow: `0 0 10px ${accentColor(index)}` }"
+              :style="{ backgroundColor: accentForCategory(category.id), boxShadow: `0 0 10px ${accentForCategory(category.id)}` }"
             ></span>
             <span class="material-symbols-outlined flex-shrink-0 text-lg text-slate-400">
               {{ category.icon || 'folder' }}
@@ -122,14 +122,10 @@
 <script setup lang="ts">
 import { useWebsitesStore } from '@/stores/websites'
 import { useUIStore } from '@/stores/ui'
+import { accentForCategory } from '@/components/galaxy/accents'
 
 const websitesStore = useWebsitesStore()
 const uiStore = useUIStore()
-
-// 与 GalaxyView 中的星团配色保持一致
-const ACCENTS = ['#f59e0b', '#38bdf8', '#a78bfa', '#f472b6', '#34d399', '#fb7185', '#60a5fa', '#facc15']
-
-const accentColor = (index: number) => ACCENTS[index % ACCENTS.length]
 
 const countByCategory = (categoryId: number) =>
   websitesStore.websites.filter(site => site.category_id === categoryId).length
