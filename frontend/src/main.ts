@@ -30,6 +30,18 @@ const router = createRouter({
   ]
 })
 
+// 开发环境的星图预览页：不要求登录，注入模拟数据。
+// 仅在开发构建下注册；生产构建里 import.meta.env.DEV 为 false，整段被裁剪，
+// 预览路由与模拟数据都不会进生产包。
+if (import.meta.env.DEV) {
+  router.addRoute({
+    path: '/dev/starmap',
+    name: 'dev-starmap',
+    component: Home,
+    meta: { requiresAuth: false, mockData: true }
+  })
+}
+
 // 创建应用
 const app = createApp(App)
 const pinia = createPinia()

@@ -231,6 +231,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useWebsitesStore, type WebsiteCreateInput } from '@/stores/websites'
 import { useUIStore } from '@/stores/ui'
 import { useToastStore } from '@/stores/toast'
@@ -241,6 +242,7 @@ import type { Category, Website } from '@/types'
 const websitesStore = useWebsitesStore()
 const uiStore = useUIStore()
 const toastStore = useToastStore()
+const route = useRoute()
 
 // ============ 分类对话框 ============
 const showAddCategoryDialog = ref(false)
@@ -411,6 +413,17 @@ const closeWebsiteDialog = () => {
 }
 
 onMounted(async () => {
+  // 开发预览分支：仅当开发构建且路由显式声明 mockData 时（/dev/starmap）注入模拟数据。
+  // import.meta.env.DEV 为 false 时该分支连同动态 import 一起被裁剪，模拟数据不进生产包。
+  if (import.meta.env.DEV && route.meta.mockData === true) {
+    const { buildMockData, mockVariantFromLocation } = await import(
+      '@/components/galaxy/dev/mockData'
+    )
+    const mock = buildMockData(mockVariantFromLocation())
+    websitesStore.categories = mock.categories
+    websitesStore.websites = mock.websites
+    return
+  }
   await websitesStore.initData()
 })
 </script>
