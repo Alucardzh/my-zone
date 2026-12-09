@@ -1,6 +1,6 @@
 <template>
   <div ref="rootRef" class="relative h-full w-full overflow-hidden select-none">
-    <canvas ref="canvasRef" class="block h-full w-full touch-none outline-none"></canvas>
+    <canvas ref="canvasRef" class="block h-full w-full cursor-grab touch-none outline-none"></canvas>
 
     <!-- 星球悬浮提示 -->
     <div
@@ -85,7 +85,7 @@ import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMe
 import { parseHeatAt } from './core/heat'
 import type { Pick } from './core/picking'
 import { CameraRig } from './core/cameraRig'
-import { PICKING } from './settings'
+import { CAMERA, PICKING } from './settings'
 import { StarScene, type SceneData, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
 
@@ -234,8 +234,7 @@ const rebuild = () => {
   if (drag.action === 'planet') drag.action = null
   dropClusterId = null
   scene.endDrag()
-  // 重建打断了拖动与余势：松手前攒下的拖动量作废，镜头不再滑（之后接着拖会重新开始记）
-  rig?.stopInertia()
+  // 这里不动镜头的拖动与余势：滑行途中重建时镜头照常滑完。会打断余势的只有下面的 flyTo / jumpTo
 
   const view = scene.focusView(uiStore.focusedCategoryId)
   if (!rig) {
@@ -380,8 +379,7 @@ const onPointerDown = (event: PointerEvent) => {
   if (gestureOver) return
 
   if (activePointers.size === 1) {
-    // 第一根指针：记下按键与起点，定下候选动作。
-    // 编辑模式下按在星球上 → 拖星球；右键、中键、Shift + 左键 → 平移；其余（左键、触屏）→ 环绕
+    // 第一根指针：记下按键与起点，定下候选动作
     const touch = event.pointerType === 'touch'
     drag.pointerId = event.pointerId
     drag.button = event.button
@@ -391,10 +389,12 @@ const onPointerDown = (event: PointerEvent) => {
     drag.lastY = event.clientY
     drag.threshold = touch ? PICKING.touchDragThresholdPx : PICKING.dragThresholdPx
     drag.passed = false
-    const pick = scene.pickByRay(ndc.x, ndc.y)
+    // 先看按键：右键、中键、Shift + 左键一律平移，即使按在星球上；
+    // 其余——不带 Shift 的左键在编辑模式下按在星球上是拖星球，别的（左键、触屏）是环绕
+    const pans = !touch && (event.button !== 0 || event.shiftKey)
+    const pick = pans ? null : scene.pickByRay(ndc.x, ndc.y)
     drag.planetId = pick?.kind === 'planet' && uiStore.isEditMode ? pick.id : null
-    drag.action =
-      drag.planetId !== null ? 'planet' : !touch && (event.button !== 0 || event.shiftKey) ? 'pan' : 'orbit'
+    drag.action = pans ? 'pan' : drag.planetId !== null ? 'planet' : 'orbit'
     return
   }
 
@@ -402,7 +402,7 @@ const onPointerDown = (event: PointerEvent) => {
     // 第二根指针落下：改做双指手势
     startPinch()
   }
-  // 第三根及以后：只记进活动指针表，不改变手势
+  // 第三根及以后：只记进活动指针表，不改变手势，也不参与双指手势（movePinch 只认 pinchIds 里的那两根）
 }
 
 // 第二根指针落下：改做双指手势，记下两指的距离与中点；之前的单指拖动（含拖星球）就此作废
@@ -417,24 +417,29 @@ const startPinch = () => {
   drag.passed = true
   drag.planetId = null
   dropClusterId = null
-  // 单指拖出来的余势不带进双指手势
+  // 单指拖动攒下的记账不带进双指手势：清掉，之后不会冒出单指的余势
   rig?.stopInertia()
   setHover(null)
   setCursor('grabbing')
 }
 
-// 双指手势：两指距离的变化是缩放（朝两指中点），中点的位移是平移
+// 双指手势：只由 pinchIds 里的那两根手指驱动。两指距离的变化是缩放（朝两指中点），中点的位移是平移。
+// 两指并得太近（小于 pinchMinDistancePx）时不缩放——那时距离上一点抖动就是很大的比值；
+// 单次比值再钳到 pinchStepLimit 的倒数与它之间，一步跳变不会把镜头甩到最近或最远
 const movePinch = (event: PointerEvent) => {
-  const otherId = drag.pinchIds.find(id => id !== event.pointerId)
-  const other = otherId === undefined ? undefined : activePointers.get(otherId)
+  if (!drag.pinchIds.includes(event.pointerId)) return
+  const otherId = drag.pinchIds[0] === event.pointerId ? drag.pinchIds[1] : drag.pinchIds[0]
+  const other = activePointers.get(otherId)
   if (!other) return
 
   const distance = Math.hypot(event.clientX - other.x, event.clientY - other.y)
   const midX = (event.clientX + other.x) / 2
   const midY = (event.clientY + other.y) / 2
-  if (distance > 0 && distance !== drag.pinchDistance) {
+  const previous = drag.pinchDistance
+  if (distance !== previous && distance >= CAMERA.pinchMinDistancePx && previous >= CAMERA.pinchMinDistancePx) {
+    const ratio = Math.min(CAMERA.pinchStepLimit, Math.max(1 / CAMERA.pinchStepLimit, previous / distance))
     const ndc = updatePointer({ clientX: midX, clientY: midY })
-    if (ndc) rig?.zoom(drag.pinchDistance / distance, ndc.x, ndc.y)
+    if (ndc) rig?.zoom(ratio, ndc.x, ndc.y)
   }
   if (midX !== drag.pinchX || midY !== drag.pinchY) rig?.pan(midX - drag.pinchX, midY - drag.pinchY)
   drag.pinchDistance = distance
@@ -541,9 +546,8 @@ const openMenuAt = (pick: Pick, x: number, y: number) => {
 }
 
 const onPointerUp = (event: PointerEvent) => {
-  // 先从活动指针表里移除再放开捕获：随后触发的 lostpointercapture 不会再收尾一次
+  // 先从活动指针表里移除：随后触发的 lostpointercapture 不会再收尾一次
   if (!activePointers.delete(event.pointerId)) return
-  canvasRef.value?.releasePointerCapture(event.pointerId)
 
   // 双指手势里多出来的手指、或手势已经收尾的指针：只出表
   if (ownsGesture(event.pointerId)) {
@@ -551,17 +555,38 @@ const onPointerUp = (event: PointerEvent) => {
     else clickAt(event)
   }
   if (activePointers.size === 0) gestureOver = false
+
+  // 放开捕获放在收尾之后：万一它抛异常，手势也已经收完了
+  canvasRef.value?.releasePointerCapture(event.pointerId)
 }
 
-// 指针被系统打断（pointercancel）或捕获丢失（lostpointercapture）：拖动不提交、也不留余势
-const onPointerCancel = (event: PointerEvent) => {
-  if (!activePointers.delete(event.pointerId)) return
-  if (ownsGesture(event.pointerId)) {
+// 取消一根指针：让它出活动指针表；它若属于当前手势，拖动不提交、也不留余势
+const cancelPointer = (pointerId: number) => {
+  if (!activePointers.delete(pointerId)) return
+  if (ownsGesture(pointerId)) {
     if (drag.action === 'planet') scene?.endDrag()
     rig?.stopInertia()
     endGesture()
   }
   if (activePointers.size === 0) gestureOver = false
+}
+
+// 指针被系统打断（pointercancel）或捕获丢失（lostpointercapture）
+const onPointerCancel = (event: PointerEvent) => cancelPointer(event.pointerId)
+
+// 拿不到 pointerup 时的兜底：窗口失焦、标签页隐藏之后，按着的指针不会再有松开事件。
+// 活动指针表里的每一根都走一遍取消路径，再把表清空——否则状态会卡住：
+// 失焦后没按键移动仍会环绕、光标停在 grabbing、编辑模式拖星球的 node.dragging 没人清、多指时 gestureOver 不复位
+const cancelAllPointers = () => {
+  for (const pointerId of [...activePointers.keys()]) cancelPointer(pointerId)
+  activePointers.clear()
+  gestureOver = false
+  setCursor('grab')
+}
+
+// 标签页隐藏：与窗口失焦同样处理
+const onVisibilityChange = () => {
+  if (document.visibilityState === 'hidden') cancelAllPointers()
 }
 
 // 指针离开画布：没有指针按着时清掉悬停与提示。
@@ -785,6 +810,9 @@ onMounted(() => {
   canvas.addEventListener('dblclick', onDoubleClick)
   // Esc 在 window 上监听：焦点落在画布之外（比如侧边栏的按钮上）时也要能回到全景
   window.addEventListener('keydown', onKeyDown)
+  // 拿不到 pointerup 时的兜底：窗口失焦、标签页隐藏
+  window.addEventListener('blur', cancelAllPointers)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 
   resizeObserver = new ResizeObserver(() => created.resize(root.clientWidth, root.clientHeight))
   resizeObserver.observe(root)
@@ -811,6 +839,8 @@ onBeforeUnmount(() => {
   canvas?.removeEventListener('contextmenu', onContextMenu)
   canvas?.removeEventListener('dblclick', onDoubleClick)
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('blur', cancelAllPointers)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 
   scene?.dispose()
   scene = null

@@ -37,6 +37,8 @@ export const CAMERA = {
   inertiaKeepPerSecond: 0.02, // 松手后惯性每秒保留的比例（0–1）
   inertiaWindowSeconds: 0.1, // 松手时的角速度按最近这么长时间内的拖动量估算（秒）
   inertiaMaxRadPerSecond: 4, // 松手后余势的角速度上限（弧度/秒）
+  pinchMinDistancePx: 8, // 双指距离小于这个值时不缩放（像素）；上一次的距离就在这个值以内时，张开的那一下也不缩放
+  pinchStepLimit: 2, // 双指单次缩放比值的上限（无单位）：比值钳在它的倒数与它之间
   panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
   minDistance: 3, // 镜头最近距离（世界单位）
   maxDistanceFactor: 1.6, // 镜头最远距离 = 全景距离 × 该因子（无单位）

@@ -104,7 +104,7 @@ describe('CameraRig', () => {
   it('orbit 按拖动量改变方位角', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
     rig.orbit(100, 0)
-    expect(rig.goal().azimuth).toBeCloseTo(-100 * CAMERA.orbitSensitivity)
+    expect(rig.goal().azimuth).toBeCloseTo(100 * CAMERA.orbitSensitivity)
   })
   it('极角被限制在 8°–172°', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
@@ -125,7 +125,7 @@ describe('CameraRig', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
     rig.orbit(10, 0); rig.update(1 / 60); run(rig, 0.5)
     const a = rig.goal().azimuth
-    expect(a).toBeCloseTo(-10 * CAMERA.orbitSensitivity, 9)
+    expect(a).toBeCloseTo(10 * CAMERA.orbitSensitivity, 9)
     rig.endOrbit(); run(rig, 1)
     expect(rig.goal().azimuth).toBeCloseTo(a, 9)
   })
@@ -137,6 +137,33 @@ describe('CameraRig', () => {
     const glide = Math.abs(rig.goal().azimuth - a0)
     expect(glide).toBeGreaterThan(0.9)
     expect(glide).toBeLessThan(1.05)
+  })
+  it('极角顶在边界后松手，极角没有余势；滑行撞到边界时极角速度归零', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(0, -400); rig.update(1 / 60); rig.endOrbit(); run(rig, 1)
+    expect(rig.goal().polar).toBeCloseTo((172 * Math.PI) / 180, 9)
+    const rig2 = new CameraRig(BOUNDS); rig2.jumpTo({ ...HOME, polar: (172 * Math.PI) / 180 - 0.1 })
+    rig2.orbit(0, -400); rig2.update(1 / 60); rig2.endOrbit(); run(rig2, 1)
+    expect(rig2.goal().polar).toBeCloseTo((172 * Math.PI) / 180, 9)
+  })
+  it('stopInertia 取消拖动与余势', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(10, 0); rig.update(1 / 60); rig.orbit(10, 0); rig.stopInertia()
+    const a = rig.goal().azimuth
+    run(rig, 1)
+    expect(rig.goal().azimuth).toBeCloseTo(a, 9)
+  })
+  it('没在拖动时 endOrbit 不打断飞行', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ distance: 50 }); rig.endOrbit()
+    expect(rig.isFlying()).toBe(true)
+  })
+  it('余势的方向与拖动方向一致', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.orbit(10, 0); rig.update(1 / 60); rig.endOrbit()
+    const a0 = rig.goal().azimuth
+    run(rig, 0.2)
+    expect(rig.goal().azimuth).toBeGreaterThan(a0)
   })
   it('用户操作会取消飞行', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)

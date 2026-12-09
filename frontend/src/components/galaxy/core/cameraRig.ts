@@ -201,13 +201,14 @@ export class CameraRig {
   }
 
   /**
-   * 环绕：目标值的方位角减少 dx 像素 × 灵敏度、极角减少 dy 像素 × 灵敏度
-   * （向下拖，镜头升高、更俯视），极角收在 8°–172°。与 pan / zoom 同一口径：飞行进行中才取消飞行。
+   * 环绕：目标值的方位角增加 dx 像素 × 灵敏度（向右拖，画面跟着手向右转——镜头绕到目标左边，与 pan 同向）、
+   * 极角减少 dy 像素 × 灵敏度（向下拖，画面跟手向下，镜头升高、更俯视），极角收在 8°–172°。
+   * 与 pan / zoom 同一口径：飞行进行中才取消飞行。
    * 目标值当场改变并进入拖动中；这一笔实际转过的角度由 update 记进流水，拖动中镜头不滑行
    */
   orbit(dxPx: number, dyPx: number): void {
     this.stopFlight()
-    const dAzimuth = -dxPx * CAMERA.orbitSensitivity
+    const dAzimuth = dxPx * CAMERA.orbitSensitivity
     const polar = clampPolar(this.want.polar - dyPx * CAMERA.orbitSensitivity)
     // 顶在 8° / 172° 上的那一段不算：记的是钳制之后实际转过的量
     const dPolar = polar - this.want.polar
