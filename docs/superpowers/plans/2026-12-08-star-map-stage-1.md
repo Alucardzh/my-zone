@@ -1022,6 +1022,22 @@ git add frontend/src/components/galaxy
 git commit -m "星图阶段1：DOM 标注图层与聚焦标牌"
 ```
 
+**修复轮（2026-12-10，控制者浏览器检查之后追加；与上面的正文同等效力）：**
+
+- **滚轮缩放**：`wheel` 监听从画布挪到根元素（`rootRef`）上——指针停在标注节点上时滚轮事件不经过画布。`dblclick` 留在画布上：双击标注就是连点两次它的目标，不该触发「双击空白处飞回全景」。
+- **合成层**：标注节点的 `will-change: transform, opacity` 只在节点可见期间加上，藏起来（`visibility: hidden`）时去掉——全景下 150 个星球标注节点都不显示，不必各占一个合成层。
+- **编辑模式下的标牌**：`top-32` 改成 `top-36`（144 像素）。提示条约 440 像素宽以下会折成三行（底边约 140 像素），128 像素会压住它。
+- **拾取规则**（改 Task 11 定的规则，设计文档 §5.6 已同步）。原因：星球命中半径固定有 16 像素的下限，而全景下星球只有约 4 像素、绕在离核心约 11 像素的地方，命中圈盖住了星团核心（20 像素）与轨道盘——实测全景下每个星团可点区域里平均只有约 11% 能点中星团（20 个里一半不到 15%），点星团几乎总是打开某个网站。改两处：
+  - 星球命中半径 `max(radius × planetScale + planetPadPx, 下限)`，下限随所在星团的接近度 `p` 变化：`planetMinHitRadius(p) = planetMinFarPx + (planetMinPx − planetMinFarPx) × clamp(p, 0, 1)`，新增 `PICKING.planetMinFarPx: 8`。`PlanetScreen` 增加可选的 `minRadius`（`pickAt` 用它，缺省退回 `planetMinPx`）；`StarScene.screenPoints()` 给每颗星球填上它所在星团的值。
+  - 星球与星团核心都命中时取离指针屏幕距离最近的；并列时星球优先；多个星球之间并列取离镜头近的。只有轨道盘命中（没有星球、也不在核心 20 像素内）时仍是星团。
+  - 离线用真实的屏幕点算过（全景 1280×800，6 份快照）：星团可点区域里点中星团的平均比例从 11% 升到约 56%，最低的星团从 0% 升到约 17%；核心正中（±2 像素）从「几乎总是星球」变成「都是星团」。贴近时下限回到 16 像素、星球的命中圈也够不到核心的 20 像素，行为与原来一致。
+  - 单测（`core/__tests__/picking.test.ts`）：`planetMinHitRadius` 在 0、0.5、1 三点的值与越界钳制；`pickAt` 里带 `minRadius` 的星球按它算；星球与核心都命中时近者胜（各写一例）、并列时星球优先；原有的「很小的星球也有 16 像素的可点半径」「星球优先于它所在的星团」两条仍然成立（后者是并列的情形）。
+- **HUD 面板是标注的障碍**（审查的 Minor 1）：标牌、编辑模式提示、「回到全景」、图例都盖在标注上面又让指针事件穿过去，被盖住的标注看不见却还能悬停和点击。`core/labelLayout.ts` 增加矩形障碍 `RectObstacle { left, top, right, bottom }`，`placeLabels` 的 `obstacles` 同时接受圆与矩形（相切算相交；`forced` 的照旧不让），补单测。`StarScene.setLabelBlocks(rects)` 记下这些矩形，`updateLabels` 每帧把它们并进障碍；`GalaxyView.vue` 在聚焦状态、编辑模式、状态数量、结构变化之后（`flush: 'post'` 的监听 + `nextTick`）和 `ResizeObserver` 回调里量这四块的 `getBoundingClientRect()`，换算到画布坐标，不显示的不算，复用一组矩形对象传进去。每帧不读布局。
+- **拖星球留抓取偏移**（审查的 Minor 2）：按下时记下「指针位置 − 目标屏幕位置」，拖星球时把指针的 NDC 减去这个偏移再交给 `dragPlanetTo`——星球保持在按下那一刻相对指针的位置，不会跳到指针下（从标注起拖时原来会跳 40 多像素）；落点仍按指针的屏幕位置找。
+- **字体回调**（审查的 Minor 4）：只在 `document.fonts.status === 'loading'` 时挂 `document.fonts.ready` 回调。
+- **手势进行中标注不接指针事件**（审查的 Minor 6）：标注宿主加 `group` 类，手势进行中带 `data-gesture="active"`（按下时置、`endGesture` 与取消全部指针时清）；节点的类里加 `group-data-[gesture=active]:pointer-events-none`。从标注起拖时光标与悬停都交给画布（`grabbing`），不会停在 `pointer` 上。
+- 不在本轮改、记进台账留给整支分支终审：标注帧的纯计算抽到 `core/` 并补单测（审查的 Minor 3）；「按下标取池对象」三处重复（Minor 5）；`[baseline-browser-mapping]` 是依赖包自己的提示（Minor 7）。
+
 ---
 
 ### Task 14: 辉光、被照亮的星球、背景纵深、渲染暂停
