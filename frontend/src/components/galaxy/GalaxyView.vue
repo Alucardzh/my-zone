@@ -2,6 +2,33 @@
   <div ref="rootRef" class="relative h-full w-full overflow-hidden select-none">
     <canvas ref="canvasRef" class="block h-full w-full cursor-grab touch-none outline-none"></canvas>
 
+    <!-- DOM 标注图层：星团与星球的名字。节点由 StarScene 的标注图层创建和摆放，这里只提供容器 -->
+    <div ref="labelHostRef" class="pointer-events-none absolute inset-0 z-10"></div>
+
+    <!-- 聚焦标牌：聚焦着的星团的名称、星球数与各状态的数量。
+         编辑模式下提示条是居中的，标牌下移一行（top-32）给它让位 -->
+    <div
+      v-if="focusPlaque"
+      class="pointer-events-none absolute left-5 z-10 max-w-xs rounded-2xl border border-white/10 bg-[#0a0f1c]/70 px-4 py-3 backdrop-blur-md"
+      :class="uiStore.isEditMode ? 'top-32' : 'top-20'"
+    >
+      <div class="flex items-center gap-2">
+        <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: focusPlaque.accent }"></span>
+        <span class="min-w-0 truncate text-sm font-semibold text-white">{{ focusPlaque.name }}</span>
+      </div>
+      <p class="mt-1 text-xs text-slate-400">{{ focusPlaque.planetCount }} 颗星球</p>
+      <div
+        v-if="focusPlaque.statusCounts.length > 0"
+        class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300"
+      >
+        <span v-for="entry in focusPlaque.statusCounts" :key="entry.status" class="flex items-center gap-1.5">
+          <span :class="['size-2 rounded-full', STATUS_DOT[entry.status]]"></span>
+          <span>{{ STATUS_TEXT[entry.status] }}</span>
+          <span class="tabular-nums text-slate-400">{{ entry.count }}</span>
+        </span>
+      </div>
+    </div>
+
     <!-- 星球悬浮提示 -->
     <div
       v-if="tooltip.visible"
@@ -86,7 +113,9 @@ import { useUIStore } from '@/stores/ui'
 import { useToastStore } from '@/stores/toast'
 import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
+import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
+import { parseLabelKey } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig } from './core/cameraRig'
 import { CAMERA, PICKING } from './settings'
@@ -105,6 +134,8 @@ const toastStore = useToastStore()
 
 const rootRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
+// DOM 标注图层的容器：挂载时交给场景（scene.attachLabels）
+const labelHostRef = ref<HTMLDivElement | null>(null)
 const hasClusters = computed(() => websitesStore.visibleCategories.length > 0)
 
 const tooltip = ref({ visible: false, x: 0, y: 0, name: '', status: '', dotClass: '' })
@@ -189,6 +220,10 @@ let rafId = 0
 let lastTime = 0
 let resizeObserver: ResizeObserver | null = null
 
+// 场景是否已经建出来（挂载之后）。聚焦标牌的 computed 靠它知道可以重新向场景取数了：
+// 组件重新挂载时聚焦状态可能还在，而 statusKey / structureKey / focusedCategoryId 都没变，光靠它们不会重算
+const sceneReady = ref(false)
+
 // 当前悬停的目标：星球、星团，或 null（什么都没悬停）；提示只在悬停星球时出现
 let hover: Pick = null
 
@@ -260,6 +295,10 @@ const rebuild = () => {
   // 聚焦中的星团已经不在了：清掉聚焦状态，「回到全景」按钮随之消失。
   // 这次清空会触发 focusedCategoryId 的监听，镜头顺路飞回全景（原本聚焦的对象没了，没有可保留的意图）
   if (view.clusterId === null && uiStore.focusedCategoryId !== null) uiStore.focusCategory(null)
+
+  // 标注图层换上新的清单；聚焦状态也告诉场景——聚焦中不排星团标注（星团名由标牌显示）
+  scene.setFocus(uiStore.focusedCategoryId)
+  scene.labels?.sync(scene.labelItems())
 }
 
 // ============ 动画循环 ============
@@ -395,7 +434,8 @@ const endGesture = () => {
   if (wasDragging) setCursor('grab')
 }
 
-const onPointerDown = (event: PointerEvent) => {
+// 所有按键的按下处理；labelPick 非空表示这次按下发生在某个标注上，目标就是它（标注等同它的目标）
+const onPointerDown = (event: PointerEvent, labelPick: Pick | null = null) => {
   // 只拦中键的默认行为：Linux 上 Chrome 的中键自动滚动会吞掉后面的移动事件。
   // 左键不拦——拦了的话点画布就不再让搜索框失焦
   if (event.button === 1) event.preventDefault()
@@ -422,9 +462,10 @@ const onPointerDown = (event: PointerEvent) => {
     drag.lastY = event.clientY
     drag.threshold = touch ? PICKING.touchDragThresholdPx : PICKING.dragThresholdPx
     drag.passed = false
-    // 不管按的是哪个键都先拾取一次：没越过阈值就松开时，点击与右键菜单都按按下时点中的目标判定
+    // 不管按的是哪个键都先拾取一次：没越过阈值就松开时，点击与右键菜单都按按下时点中的目标判定。
+    // 按在标注上时目标就是标注指向的那个，不再按指针位置拾取；它的屏幕位置照常从同一份屏幕点里取
     const points = scene.screenPoints()
-    const pick = pickOnScreen(at, points)
+    const pick = labelPick ?? pickOnScreen(at, points)
     const object = screenPositionOf(pick, points)
     pressed = pick && object ? { pick, pointer: at, object } : null
     // 先看按键：右键、中键、Shift + 左键一律平移，即使按在星球上；
@@ -860,7 +901,24 @@ onMounted(() => {
   scene = created
   created.resize(root.clientWidth, root.clientHeight)
   created.setEditMode(uiStore.isEditMode)
+
+  // DOM 标注图层：要在 rebuild 之前挂上，rebuild 的末尾就把标注清单交给它。
+  // 悬停与按下都走画布那一套（标注等同它的目标）：图层只带着 key 转过来，这里换回目标
+  const labelHost = labelHostRef.value
+  if (labelHost) {
+    const labels = created.attachLabels(labelHost)
+    labels.onPointerDown = (event, key) => {
+      const pick = parseLabelKey(key)
+      if (pick) onPointerDown(event, pick)
+    }
+    // 有指针按着时不认标注的悬停：拖动途中节点从指针下面经过，不该把悬停抢过去
+    labels.onHover = key => {
+      if (activePointers.size > 0) return
+      setHover(key ? parseLabelKey(key) : null)
+    }
+  }
   rebuild()
+  sceneReady.value = true
   if (!rig) return
 
   lastTime = performance.now()
@@ -919,12 +977,13 @@ onBeforeUnmount(() => {
 })
 
 // ============ store 监听 ============
+// 网站那一段带着网站名：改名也要触发重建，场景里存的才是新名字——标注上显示的就是它
 const structureKey = computed(() => {
   const categories = websitesStore.visibleCategories
     .map(category => `${category.id}:${category.name}:${category.icon ?? ''}`)
     .join('|')
   const sites = websitesStore.websites
-    .map(site => `${site.id}:${site.category_id ?? ''}:${site.url}:${site.back_url ?? ''}:${site.icon ?? ''}:${site.sort_order ?? 0}`)
+    .map(site => `${site.id}:${site.name}:${site.category_id ?? ''}:${site.url}:${site.back_url ?? ''}:${site.icon ?? ''}:${site.sort_order ?? 0}`)
     .join('|')
   return `${categories}##${sites}`
 })
@@ -934,6 +993,19 @@ const statusKey = computed(() =>
     .map(site => `${site.id}:${site.connectionStatus?.urlStatus ?? 'untested'}`)
     .join('|')
 )
+
+// 聚焦标牌的数据：聚焦着的星团的名称、星球数与各状态的数量，圆点用星团主色；
+// 没聚焦，或者聚焦的星团不在场景里 / 被隐藏时为 null（标牌不显示）。
+// 先读 statusKey 与 structureKey 建立依赖：场景里的状态与名字是它们的监听更新的（监听先于渲染执行），
+// 之后重算时取到的才是更新后的值
+const focusPlaque = computed(() => {
+  void statusKey.value
+  void structureKey.value
+  const id = uiStore.focusedCategoryId
+  if (id === null || !sceneReady.value || !scene) return null
+  const summary = scene.clusterSummary(id)
+  return summary ? { ...summary, accent: accentForCategory(id) } : null
+})
 
 watch(structureKey, () => rebuild())
 watch(statusKey, () =>
@@ -947,7 +1019,10 @@ watch(statusKey, () =>
 watch(() => websitesStore.searchQuery, () => scene?.setDimmed(searchKeepIds()))
 watch(() => uiStore.isEditMode, on => scene?.setEditMode(on))
 watch(() => uiStore.focusedCategoryId, id => {
-  if (!scene || !rig) return
+  // 聚焦状态先告诉场景（聚焦中不排星团标注），再看镜头动不动
+  if (!scene) return
+  scene.setFocus(id)
+  if (!rig) return
   const view = scene.focusView(id)
   // 要聚焦的星团不在场景里：镜头不动
   if (id !== null && view.clusterId === null) return

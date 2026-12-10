@@ -62,34 +62,6 @@ export const createPlanetTexture = (): THREE.Texture => {
   return texture
 }
 
-const FONT = '600 48px Inter, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
-
-/** 星团名称标牌；贴图与材质登记进 disposables */
-export const createLabelSprite = (text: string, disposables: Disposable[]): THREE.Sprite => {
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')!
-  ctx.font = FONT
-  const width = Math.ceil(ctx.measureText(text).width) + 48
-  canvas.width = width
-  canvas.height = 72
-  ctx.font = FONT
-  ctx.textBaseline = 'middle'
-  ctx.textAlign = 'center'
-  ctx.fillStyle = 'rgba(226,232,240,0.92)'
-  ctx.fillText(text, width / 2, 36)
-
-  const texture = new THREE.CanvasTexture(canvas)
-  texture.colorSpace = THREE.SRGBColorSpace
-  disposables.push(texture)
-
-  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
-  disposables.push(material)
-
-  const sprite = new THREE.Sprite(material)
-  sprite.scale.set((width / 72) * 1.5, 1.5, 1)
-  return sprite
-}
-
 /** 单字占位精灵（图标加载前、或加载失败时显示站名首字）；贴图与材质登记进 disposables */
 export const createCharSprite = (char: string, disposables: Disposable[]): THREE.Sprite => {
   const canvas = document.createElement('canvas')

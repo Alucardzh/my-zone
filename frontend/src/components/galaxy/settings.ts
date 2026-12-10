@@ -94,10 +94,20 @@ export const PICKING = {
   orbitSamplePoints: 8, // 轨道盘在屏幕上的半径取最外环上这么多采样点的屏幕距离的最大值
 }
 
-// 标注布局常量：候选门槛与避让参数（单位：像素；其余无单位）
+// 标注常量：候选门槛、避让参数、字号与排布优先级。
+// 单位：anchorGapPx / leaderPx / obstaclePlanetPx / maxWidthPx / clusterFontPx / planetFontPx 为像素，
+// fadeRate 为 1/秒，letterSpacing 为 em（相对字号）；其余无单位
 export const LABELS = {
   planetCandidateProximity: 0.3, // 星球标注成为候选所需的接近度门槛（0–1）
   padding: 4, // 标注矩形避让时四周外扩的边距（像素）
-  fadeRate: 8, // 标注淡入/淡出速率（1/秒）
-  maxWidthPx: 220, // 标注文本的最大宽度（像素，超出截断）
+  fadeRate: 8, // 标注淡入/淡出速率（1/秒）：不透明度每秒最多变化这么多
+  maxWidthPx: 220, // 标注节点的最大宽度（像素，超出截断成省略号）
+  anchorGapPx: 6, // 星团标注的顶边与核心可见轮廓下缘之间的空隙（像素）
+  leaderPx: 10, // 星球标注的顶边与星球屏幕半径下缘之间的空隙（像素）：引线画在这段空隙里
+  obstaclePlanetPx: 14, // 屏幕半径超过这个值的星球才作为障碍圆参与标注避让（像素）
+  clusterFontPx: 12, // 星团标注的字号（像素）
+  planetFontPx: 11, // 星球标注的字号（像素）
+  letterSpacing: '0.08em', // 标注的字间距（em，相对字号）
+  hoverPriority: 1000, // 悬停着的标注的优先级（无单位）；悬停的标注同时是 forced，不参与避让
+  heatWeight: 1e6, // 优先级里折算热度的权重：每 1 点折算热度折合的像素数（无单位）
 }

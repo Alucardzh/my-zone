@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { placeLabels, type LabelCandidate, type LabelPlacement } from '../labelLayout'
+import { labelKey, parseLabelKey, placeLabels, type LabelCandidate, type LabelPlacement } from '../labelLayout'
 
 const VP = { width: 1000, height: 800 }
 const L = (key: string, x: number, y: number, priority: number, forced = false): LabelCandidate =>
@@ -18,4 +18,61 @@ describe('placeLabels', () => {
   })
   it('没有候选返回空数组', () => expect(placeLabels([], [], VP)).toEqual([]))
   it('矩形相切也算相交', () => expect(shown(placeLabels([L('a', 100, 100, 1), L('b', 208, 100, 2)], [], VP))).toEqual(['b']))
+})
+
+describe('labelKey / parseLabelKey', () => {
+  it('labelKey 生成「种类:id」', () => {
+    expect(labelKey('cluster', 3)).toBe('cluster:3')
+    expect(labelKey('planet', 12)).toBe('planet:12')
+  })
+
+  it('parseLabelKey 取回 key 指向的目标', () => {
+    expect(parseLabelKey('cluster:3')).toEqual({ kind: 'cluster', id: 3 })
+    expect(parseLabelKey('planet:12')).toEqual({ kind: 'planet', id: 12 })
+  })
+
+  it('labelKey 生成的 key 都能原样解析回去', () => {
+    for (const kind of ['cluster', 'planet'] as const) {
+      for (const id of [1, 7, 12345, Number.MAX_SAFE_INTEGER]) {
+        expect(parseLabelKey(labelKey(kind, id))).toEqual({ kind, id })
+      }
+    }
+  })
+
+  it('段数不是 2 的返回 null', () => {
+    for (const key of ['', 'cluster', 'cluster:3:4', 'cluster:3:', ':3:4', '::', 'cluster:', ':']) {
+      expect(parseLabelKey(key)).toBeNull()
+    }
+  })
+
+  it('种类不是 cluster / planet 的返回 null', () => {
+    for (const key of ['star:3', 'Cluster:3', 'PLANET:3', 'planets:3', 'clusters:3', ':3', ' cluster:3']) {
+      expect(parseLabelKey(key)).toBeNull()
+    }
+  })
+
+  it('id 不是正整数的返回 null', () => {
+    for (const key of [
+      'cluster:0',
+      'planet:-1',
+      'planet:1.5',
+      'planet:abc',
+      'planet:1e3',
+      'planet:0x10',
+      'planet:NaN',
+      'planet:Infinity',
+      'planet: 3',
+      'planet:+3',
+      'planet:3 ',
+      'planet:03'
+    ]) {
+      expect(parseLabelKey(key)).toBeNull()
+    }
+  })
+
+  it('id 超出安全整数范围的返回 null', () => {
+    // 这两个数取整后会变成别的 id，不能当成「另一个目标」返回
+    expect(parseLabelKey('planet:9007199254740993')).toBeNull()
+    expect(parseLabelKey('cluster:99999999999999999999')).toBeNull()
+  })
 })

@@ -1,22 +1,24 @@
-// three.js 星图场景：布局落地、每帧更新、投影与渲染。
+// three.js 星图场景：布局落地、每帧更新、投影与渲染，外加每帧算出 DOM 标注图层的标注帧。
 // 本模块不读 store、不碰 Vue 状态：数据由 GalaxyView 组装成 SceneData 传进来。
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, DILATION, LAYOUT, ORBIT, PICKING, RENDER } from '../settings'
+import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
 import { assignOrbits, coreRadius, orbitSpeedFor, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
 import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
+import { decayHeat } from '../core/heat'
+import { labelKey, type Obstacle } from '../core/labelLayout'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
 import { orbitDiscRadius, silhouetteRadius, type ClusterScreen, type Pick, type PlanetScreen, type ScreenPoint } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
+import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
 import {
   PLANET_RADIUS,
   createCharSprite,
   createHaloTexture,
-  createLabelSprite,
   createPlanetTexture,
   type Disposable
 } from './assets'
@@ -49,6 +51,13 @@ export interface SceneData {
 export interface ScenePoints {
   planets: Array<PlanetScreen & { clusterId: number }>
   clusters: ClusterScreen[]
+}
+
+/** 聚焦标牌的数据（clusterSummary 的返回）：星团名称、星球数与各连接状态的数量（只含非零的） */
+export interface ClusterSummary {
+  name: string
+  planetCount: number
+  statusCounts: Array<{ status: ConnectionStatus; count: number }>
 }
 
 /**
@@ -140,6 +149,10 @@ interface PlanetNode {
   hoverScale: number
   // 浮动用的局部时钟（秒），跟着所在星团的时间流速与自己的悬停锁定推进
   bobTime: number
+  // 折算到 setData 那一刻的热度：标注的排布优先级用
+  heat: number
+  // 它在标注图层里的 key（planet:<id>）：建节点时拼好，每帧算标注帧直接用
+  labelKey: string
   status: ConnectionStatus
   dim: number
   dimTarget: number
@@ -163,6 +176,12 @@ interface ClusterNode {
   radius: number
   // 最外环的基础半径（spread = 1 时），也就是轨道盘的大小；没有星球时为 0
   orbitRadius: number
+  // 星球数：标注上的「星球数」与聚焦标牌用
+  planetCount: number
+  // 折算到 setData 那一刻的热度（各星球之和）：标注的排布优先级用
+  heat: number
+  // 它在标注图层里的 key（cluster:<id>）：建节点时拼好，每帧算标注帧直接用
+  labelKey: string
   // 按热度排出的名次，0 = 离主星最近
   rank: number
   accent: string
@@ -182,6 +201,10 @@ export class StarScene {
 
   // 调试用：挂上镜头状态机后 debugState() 才报得出镜头；由 GalaxyView 赋值
   rig: CameraRig | null = null
+
+  // DOM 标注图层：attachLabels 之后才有值；没挂图层时场景照常渲染，只是没有标注
+  private labelLayer: LabelLayer | null = null
+  private focusedCategoryId: number | null = null
 
   private readonly renderer: THREE.WebGLRenderer
   private readonly starField: THREE.Points
@@ -203,6 +226,17 @@ export class StarScene {
   private readonly tmpVector = new THREE.Vector3()
   private readonly tmpVector2 = new THREE.Vector3()
   private readonly tmpView = new THREE.Vector3()
+  // 投影结果的落点：project 返回新对象之前先写在这里
+  private readonly projected = { x: 0, y: 0, depth: 0, radius: 0 }
+  // 标注帧（updateLabels）每帧用的缓冲，每帧清空复用、不在每帧里新分配对象：
+  // 交给图层的帧与障碍圆，投影用的点、结果与视口，以及逐个复用的帧 / 障碍圆对象
+  private readonly labelFrames: LabelFrame[] = []
+  private readonly labelObstacles: Obstacle[] = []
+  private readonly labelFramePool: LabelFrame[] = []
+  private readonly labelObstaclePool: Obstacle[] = []
+  private readonly labelPoint = new THREE.Vector3()
+  private readonly labelScreen = { x: 0, y: 0, depth: 0, radius: 0 }
+  private readonly labelViewport = { width: 1, height: 1 }
   // 星团组的局部 Y 轴：轨道环与星球所在的局部 XZ 平面的法向
   private readonly localUp = new THREE.Vector3(0, 1, 0)
   // 原点：主星所在，也是每条航线的起点
@@ -378,11 +412,7 @@ export class StarScene {
       coreHalo.scale.setScalar(7.5)
       group.add(coreHalo)
 
-      // 星团名称
-      const label = createLabelSprite(layout.category.name, this.disposables)
-      label.position.set(0, 1.2, -(spec.radius + 1.6))
-      group.add(label)
-
+      // 星团名称不在这里画：由 DOM 标注图层显示（见 labelItems）
       // 轨道环：几何体是满展开时的半径，与星球所在的环共用 ringRadius；
       // 每帧按星团的展开程度缩放、按接近度调不透明度
       const orbits: ClusterNode['orbits'] = []
@@ -418,7 +448,7 @@ export class StarScene {
         // 一定找得到：轨道槽位就是按这些星球分的
         if (!site) continue
         const orbitSpeed = orbitSpeedFor(slot.ring)
-        this.createPlanet(site, group, category.id, slot, orbitSpeed)
+        this.createPlanet(site, group, category.id, slot, orbitSpeed, decayHeat(site.heat, site.heatAt, data.now))
       }
 
       // 航线：主星到星团核心的一条细线，越热的星团越亮
@@ -444,6 +474,9 @@ export class StarScene {
         axis,
         radius: spec.radius,
         orbitRadius: layout.rings.length === 0 ? 0 : ringRadius(layout.rings.length - 1, 1),
+        planetCount: layout.sites.length,
+        heat: spec.heat,
+        labelKey: labelKey('cluster', category.id),
         rank: placement.rank,
         accent,
         // 初值对应「远离」；之后每帧重算
@@ -480,6 +513,73 @@ export class StarScene {
 
   setEditMode(on: boolean): void {
     this.editMode = on
+  }
+
+  /** 挂上 DOM 标注图层，返回它（之后从只读属性 labels 取）；dispose 时一并释放 */
+  attachLabels(container: HTMLElement): LabelLayer {
+    this.labelLayer?.dispose()
+    this.labelLayer = new LabelLayer(container)
+    return this.labelLayer
+  }
+
+  /** DOM 标注图层：attachLabels 之后才有值 */
+  get labels(): LabelLayer | null {
+    return this.labelLayer
+  }
+
+  /**
+   * 图层里该有哪些标注（setData 之后有效）：显示着的星团各一条（名称、星球数、主色），
+   * 它们里面的星球各一条，紧跟在它的星团后面。隐藏的分类不占位。
+   */
+  labelItems(): LabelItem[] {
+    // 按星团分好的星球标注：遍历一次星球节点，免得每个星团都把全部星球筛一遍
+    const planetItems = new Map<number, LabelItem[]>()
+    for (const node of this.shownPlanets()) {
+      const item: LabelItem = { key: node.labelKey, kind: 'planet', text: node.name }
+      const siblings = planetItems.get(node.clusterId)
+      if (siblings) siblings.push(item)
+      else planetItems.set(node.clusterId, [item])
+    }
+
+    const items: LabelItem[] = []
+    for (const cluster of this.shownClusters()) {
+      items.push({
+        key: cluster.labelKey,
+        kind: 'cluster',
+        text: cluster.name,
+        detail: String(cluster.planetCount),
+        accent: cluster.accent
+      })
+      // 一定找得到：显示着的星团要么没有星球（空数组），要么上一步已经分好了它的星球
+      items.push(...(planetItems.get(cluster.id) ?? []))
+    }
+    return items
+  }
+
+  /**
+   * 聚焦标牌的数据：某个星团的名称、星球数与各连接状态的数量（只列非零的，按状态的声明顺序）。
+   * 星团不在场景里、或者被隐藏时返回 null。
+   */
+  clusterSummary(categoryId: number): ClusterSummary | null {
+    const cluster = this.clusters.get(categoryId)
+    if (!cluster || !cluster.group.visible) return null
+
+    const counts = new Map<ConnectionStatus, number>()
+    for (const node of this.planets.values()) {
+      if (node.clusterId !== categoryId) continue
+      counts.set(node.status, (counts.get(node.status) ?? 0) + 1)
+    }
+    const statusCounts: ClusterSummary['statusCounts'] = []
+    for (const status of Object.values(ConnectionStatus)) {
+      const count = counts.get(status)
+      if (count) statusCounts.push({ status, count })
+    }
+    return { name: cluster.name, planetCount: cluster.planetCount, statusCounts }
+  }
+
+  /** 记下聚焦状态（GalaxyView 在重建之后、聚焦状态变化时调用）：聚焦中不排星团标注，见 updateLabels */
+  setFocus(categoryId: number | null): void {
+    this.focusedCategoryId = categoryId
   }
 
   /** 每帧更新对象并渲染；hover 是当前悬停的目标 */
@@ -603,6 +703,7 @@ export class StarScene {
     }
 
     this.renderer.render(this.world, this.camera)
+    this.updateLabels(dt)
   }
 
   /**
@@ -832,6 +933,8 @@ export class StarScene {
     ;(this.starField.material as THREE.Material).dispose()
     this.renderer.dispose()
     this.world.clear()
+    this.labelLayer?.dispose()
+    this.labelLayer = null
     this.disposed = true
   }
 
@@ -883,7 +986,8 @@ export class StarScene {
     clusterGroup: THREE.Group,
     clusterId: number,
     slot: OrbitSlot,
-    orbitSpeed: number
+    orbitSpeed: number,
+    heat: number
   ): void {
     const status = site.status
     const visual = statusVisual(status)
@@ -1000,6 +1104,8 @@ export class StarScene {
       orbitSpeed,
       hoverScale: 1,
       bobTime: 0,
+      heat,
+      labelKey: labelKey('planet', site.id),
       status,
       dim: 1,
       dimTarget: 1,
@@ -1053,15 +1159,141 @@ export class StarScene {
    * 点在镜头背后时返回 null：那时的投影是镜像位置，没有意义。
    */
   private project(point: THREE.Vector3, worldRadius: number): (ScreenPoint & { radius: number }) | null {
+    if (!this.projectTo(point, worldRadius, this.projected)) return null
+    const { x, y, depth, radius } = this.projected
+    return { x, y, depth, radius }
+  }
+
+  /**
+   * 世界坐标 → 屏幕坐标（CSS 像素，与画布同原点），结果写进 out、不新分配对象——标注帧每帧要用它。
+   * 算法只有这一份：project 也走这里。point 会被改写。
+   * out.depth 是视图深度（越小越靠前），out.radius 是 worldRadius 在屏幕上的像素半径。
+   * 点在镜头背后时返回 false：那时的投影是镜像位置，没有意义。
+   */
+  private projectTo(
+    point: THREE.Vector3,
+    worldRadius: number,
+    out: { x: number; y: number; depth: number; radius: number }
+  ): boolean {
     const depth = this.viewDepth(point)
-    if (depth <= 0) return null
+    if (depth <= 0) return false
     point.project(this.camera)
-    return {
-      x: (point.x * 0.5 + 0.5) * this.width,
-      y: (-point.y * 0.5 + 0.5) * this.height,
-      depth,
-      radius: worldRadius * this.pixelsPerUnit(depth)
+    out.x = (point.x * 0.5 + 0.5) * this.width
+    out.y = (-point.y * 0.5 + 0.5) * this.height
+    out.depth = depth
+    out.radius = worldRadius * this.pixelsPerUnit(depth)
+    return true
+  }
+
+  /**
+   * 标注帧（每帧调用，挂了图层时才算）：把显示着的星团与星球投影到屏幕上，连同障碍圆一起交给图层。
+   * 写的全是实例字段里的缓冲，不在每帧里新分配对象。
+   * - 锚点是标注的顶边中点：星团标注在核心可见轮廓的正下方（留 anchorGapPx 的空隙），
+   *   星球标注在星球屏幕半径之外的正下方（留 leaderPx 的空隙给引线）。镜头背后的不输出。
+   * - 障碍圆：各星团的核心（可见轮廓半径），以及屏幕半径超过 obstaclePlanetPx 的星球（取它的屏幕半径）。
+   * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
+   * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出。
+   * - 优先级：悬停的取 hoverPriority；其余是 折算热度 × heatWeight − 锚点到画面中心的像素距离。
+   *   热度是 setData 那一刻折算好的，存在节点上。
+   */
+  private updateLabels(dt: number): void {
+    const layer = this.labelLayer
+    if (!layer) return
+
+    const frames = this.labelFrames
+    const obstacles = this.labelObstacles
+    const screen = this.labelScreen
+    frames.length = 0
+    obstacles.length = 0
+    this.syncCamera()
+
+    for (const cluster of this.shownClusters()) {
+      cluster.core.getWorldPosition(this.labelPoint)
+      // 核心在镜头背后：它的标注和障碍圆都不输出
+      if (!this.projectTo(this.labelPoint, 0, screen)) continue
+
+      const corePx = silhouetteRadius(cluster.coreRadius, screen.depth, this.pixelsPerUnit(screen.depth))
+      const core = this.labelObstacleAt(obstacles.length)
+      core.x = screen.x
+      core.y = screen.y
+      core.radius = corePx
+      obstacles.push(core)
+
+      // 镜头贴到核心上时可见轮廓半径是无穷大，没有可以放的锚点
+      const hovered = this.hover?.kind === 'cluster' && this.hover.id === cluster.id
+      if ((hovered || this.focusedCategoryId === null) && Number.isFinite(corePx)) {
+        const frame = this.labelFrameAt(frames.length)
+        frame.key = cluster.labelKey
+        frame.x = screen.x
+        frame.y = screen.y + corePx + LABELS.anchorGapPx
+        frame.priority = this.labelPriority(hovered, cluster.heat, frame.x, frame.y)
+        frame.baseOpacity = 1
+        frame.forced = hovered
+        frame.highlight = hovered
+        frames.push(frame)
+      }
     }
+
+    for (const node of this.shownPlanets()) {
+      node.group.getWorldPosition(this.labelPoint)
+      // 屏幕半径与 screenPoints() 同一算法：星球半径 × 当前缩放
+      if (!this.projectTo(this.labelPoint, PLANET_RADIUS * node.group.scale.x, screen)) continue
+
+      if (screen.radius > LABELS.obstaclePlanetPx) {
+        const planet = this.labelObstacleAt(obstacles.length)
+        planet.x = screen.x
+        planet.y = screen.y
+        planet.radius = screen.radius
+        obstacles.push(planet)
+      }
+
+      // shownPlanets 只产出显示着的星团里的星球，这里取不到只是类型上的可能
+      const cluster = this.clusters.get(node.clusterId)
+      if (!cluster) continue
+      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化
+      if (cluster.proximity <= LABELS.planetCandidateProximity || node.dimTarget !== 1) continue
+
+      const hovered = this.hover?.kind === 'planet' && this.hover.id === node.id
+      const frame = this.labelFrameAt(frames.length)
+      frame.key = node.labelKey
+      frame.x = screen.x
+      frame.y = screen.y + screen.radius + LABELS.leaderPx
+      frame.priority = this.labelPriority(hovered, node.heat, frame.x, frame.y)
+      frame.baseOpacity = iconOpacityFor(cluster.proximity)
+      frame.forced = hovered
+      frame.highlight = hovered
+      frames.push(frame)
+    }
+
+    this.labelViewport.width = this.width
+    this.labelViewport.height = this.height
+    layer.update(frames, obstacles, this.labelViewport, dt)
+  }
+
+  /** 标注的排布优先级：悬停的取 LABELS.hoverPriority；其余是 折算热度 × heatWeight − 锚点到画面中心的像素距离 */
+  private labelPriority(hovered: boolean, heat: number, x: number, y: number): number {
+    if (hovered) return LABELS.hoverPriority
+    return heat * LABELS.heatWeight - Math.hypot(x - this.width / 2, y - this.height / 2)
+  }
+
+  /** 第 index 个标注帧的缓冲对象（不够时补一个）：帧对象逐帧复用，只在数量变多时新分配 */
+  private labelFrameAt(index: number): LabelFrame {
+    let frame = this.labelFramePool[index]
+    if (!frame) {
+      frame = { key: '', x: 0, y: 0, priority: 0, baseOpacity: 0, forced: false, highlight: false }
+      this.labelFramePool[index] = frame
+    }
+    return frame
+  }
+
+  /** 第 index 个障碍圆的缓冲对象（不够时补一个）：同 labelFrameAt */
+  private labelObstacleAt(index: number): Obstacle {
+    let obstacle = this.labelObstaclePool[index]
+    if (!obstacle) {
+      obstacle = { x: 0, y: 0, radius: 0 }
+      this.labelObstaclePool[index] = obstacle
+    }
+    return obstacle
   }
 
   /** 视图深度为 depth 的地方，单位世界长度在屏幕上的像素数（CSS 像素）；投影与轨道盘半径的封顶共用 */

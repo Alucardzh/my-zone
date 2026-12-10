@@ -1,9 +1,11 @@
 // 标注避让：决定屏幕上哪些标注这帧可见。
 // 贪心放置：按放置顺序逐个尝试，与已放置矩形或障碍圆相交的让位给隐藏。
 // 相切（边缘恰好碰到）按相交算——视觉上贴边已经分不清了。
+// 另有标注 key 的两个纯函数（labelKey / parseLabelKey）：标注图层与它的目标之间靠 key 相认。
 // 本模块保持纯净：不依赖 three.js / Vue，不访问 DOM，无随机数。
 
 import { LABELS } from '../settings'
+import type { Pick } from './picking'
 
 /** 标注候选：key 标识、(x, y) 为矩形中心的屏幕坐标（像素）、priority 高者优先显示 */
 export interface LabelCandidate {
@@ -100,4 +102,33 @@ export function placeLabels(
     placed.push(rect)
     return { key: c.key, visible: true }
   })
+}
+
+/** 标注 key 指向的目标种类：与拾取结果 Pick 的 kind 是同一组取值（cluster = 星团，planet = 星球） */
+export type LabelKind = NonNullable<Pick>['kind']
+
+/**
+ * 标注的 key：`cluster:<id>` / `planet:<id>`。标注图层按它认节点；
+ * 标注上的悬停与按下交给 GalaxyView 时，再用 parseLabelKey 换回目标。
+ */
+export function labelKey(kind: LabelKind, id: number): string {
+  return `${kind}:${id}`
+}
+
+// key 里的 id：十进制、不带前导零的正整数——与 labelKey 生成的写法完全一致。只认这一种写法，key 与目标才一一对应
+const KEY_ID_PATTERN = /^[1-9]\d*$/
+
+/**
+ * 从标注 key 取回它指向的目标（与拾取结果同形）。
+ * 格式不对——不是「种类:id」两段、种类不是 cluster / planet、id 不是正整数——返回 null。
+ */
+export function parseLabelKey(key: string): Pick | null {
+  const separator = key.indexOf(':')
+  if (separator < 0) return null
+  const kind = key.slice(0, separator)
+  const idText = key.slice(separator + 1)
+  if ((kind !== 'cluster' && kind !== 'planet') || !KEY_ID_PATTERN.test(idText)) return null
+  const id = Number(idText)
+  // 超出安全整数范围的数取整后会变成别的 id：认不出来，也不把它当成另一个目标
+  return Number.isSafeInteger(id) ? { kind, id } : null
 }
