@@ -3,10 +3,11 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, LAYOUT, PICKING, RENDER } from '../settings'
+import { CAMERA, DILATION, LAYOUT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
-import { coreRadius } from '../core/clusterOrbits'
+import { assignOrbits, coreRadius, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
+import { iconOpacityFor, orbitLineOpacityFor, proximityForView, spreadFor, timeScaleFor } from '../core/dilation'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
 import { orbitDiscRadius, silhouetteRadius, type ClusterScreen, type Pick, type PlanetScreen, type ScreenPoint } from '../core/picking'
@@ -70,10 +71,25 @@ export interface StarMapDebug {
     rank: number
     // 星团主色（#rrggbb），与侧边栏里该分类前的圆点同色
     accent: string
+    // 接近度（0 = 镜头远离，1 = 贴近）：按镜头到星团中心的距离与画布宽高比算，取最近一帧的值
+    proximity: number
+    // 这个星团的时间流速倍率（1 = 原速）；悬停在星团上时已经乘了进一步放慢的系数
+    timeScale: number
     behind: boolean
     screen: { x: number; y: number; radius: number }
   }>
-  planets: Array<{ id: number; name: string; clusterId: number; position: Vec3; orbitRadius: number; behind: boolean; screen: { x: number; y: number; radius: number } }>
+  planets: Array<{
+    id: number
+    name: string
+    clusterId: number
+    position: Vec3
+    // 当前所在环的世界半径 = 环的基础半径 × 星团的展开程度（聚焦时最内环 3.7，全景时 2.775）
+    orbitRadius: number
+    // 这颗星球实际的速度倍率 = 所在星团的 timeScale × 悬停锁定（被悬停时平滑降到 0）
+    timeScale: number
+    behind: boolean
+    screen: { x: number; y: number; radius: number }
+  }>
 }
 
 interface StatusVisual {
@@ -103,24 +119,6 @@ const statusVisual = (status: ConnectionStatus): StatusVisual => {
   }
 }
 
-// 星团里的环：星球按环排在星团里（Task 12 会换成 core 的 assignOrbits / ringRadius）
-const RING_BASE = 3.7
-const RING_GAP = 2.9
-
-const packRings = (count: number): number[] => {
-  const rings: number[] = []
-  let remaining = count
-  let ring = 0
-  while (remaining > 0) {
-    const capacity = 6 + ring * 4
-    const size = Math.min(capacity, remaining)
-    rings.push(size)
-    remaining -= size
-    ring++
-  }
-  return rings
-}
-
 interface PlanetNode {
   id: number
   name: string
@@ -134,9 +132,12 @@ interface PlanetNode {
   scanRing: THREE.Mesh
   scanMaterial: THREE.MeshBasicMaterial
   iconSprite: THREE.Sprite
-  orbitRadius: number
+  // 所在的环（0 = 最内环）。环的基础半径是 ringRadius(ring, 1)，实际半径再乘所在星团的 spread
+  ring: number
   orbitAngle: number
   orbitSpeed: number
+  // 悬停锁定的速度倍率：1 = 跟着所在星团的流速，0 = 停住；每帧向目标平滑逼近
+  hoverScale: number
   status: ConnectionStatus
   dim: number
   dimTarget: number
@@ -158,11 +159,20 @@ interface ClusterNode {
   axis: THREE.Vector3
   // 星团包围半径（最外环之外再留一圈余量）
   radius: number
-  // 最外环的半径，也就是轨道盘的大小；没有星球时为 0
+  // 最外环的基础半径（spread = 1 时），也就是轨道盘的大小；没有星球时为 0
   orbitRadius: number
   // 按热度排出的名次，0 = 离主星最近
   rank: number
   accent: string
+  // 时间膨胀：每帧按镜头到星团中心的距离重算，这里存最近一帧的值。
+  // proximity 是接近度（0 = 远离，1 = 贴近）；timeScale 是时间流速倍率（1 = 原速），
+  // 悬停在这个星团上时已经乘了 DILATION.hoverClusterTimeScale
+  proximity: number
+  timeScale: number
+  // 环的展开程度：星球与轨道环的实际半径 = 基础半径 × spread
+  spread: number
+  // 轨道环，每环一条线；几何体是基础半径，展开靠缩放
+  orbits: Array<{ line: THREE.LineLoop; material: THREE.LineBasicMaterial }>
 }
 
 export class StarScene {
@@ -371,38 +381,45 @@ export class StarScene {
       label.position.set(0, 1.2, -(spec.radius + 1.6))
       group.add(label)
 
-      // 轨道
-      layout.rings.forEach((_, ringIndex) => {
-        const orbitRadius = RING_BASE + ringIndex * RING_GAP
+      // 轨道环：几何体是满展开时的半径，与星球所在的环共用 ringRadius；
+      // 每帧按星团的展开程度缩放、按接近度调不透明度
+      const orbits: ClusterNode['orbits'] = []
+      layout.rings.forEach((_, ring) => {
+        const baseRadius = ringRadius(ring, 1)
         const points: THREE.Vector3[] = []
         const segments = 96
         for (let i = 0; i < segments; i++) {
           const angle = (i / segments) * Math.PI * 2
-          points.push(new THREE.Vector3(Math.cos(angle) * orbitRadius, 0, Math.sin(angle) * orbitRadius))
+          points.push(new THREE.Vector3(Math.cos(angle) * baseRadius, 0, Math.sin(angle) * baseRadius))
         }
         const orbitGeometry = new THREE.BufferGeometry().setFromPoints(points)
+        // 初值对应「远离」；之后每帧重算
         const orbitMaterial = new THREE.LineBasicMaterial({
           color: accent,
           transparent: true,
-          opacity: 0.16
+          opacity: orbitLineOpacityFor(0)
         })
         this.disposables.push(orbitGeometry, orbitMaterial)
-        group.add(new THREE.LineLoop(orbitGeometry, orbitMaterial))
+        const line = new THREE.LineLoop(orbitGeometry, orbitMaterial)
+        orbits.push({ line, material: orbitMaterial })
+        group.add(line)
       })
 
-      // 星球
-      let siteIndex = 0
-      layout.rings.forEach((ringSize, ringIndex) => {
-        const orbitRadius = RING_BASE + ringIndex * RING_GAP
-        const direction = ringIndex % 2 === 0 ? 1 : -1
-        const orbitSpeed = (0.32 / (1 + ringIndex * 0.4)) * direction
-
-        for (let i = 0; i < ringSize; i++) {
-          const site = layout.sites[siteIndex++]
-          if (!site) continue
-          this.createPlanet(site, group, category.id, orbitRadius, (i / ringSize) * Math.PI * 2 + ringIndex * 0.8, orbitSpeed)
-        }
-      })
+      // 星球：先按折算到现在的热度排名，再从内环往外分轨道——越热的星球在越靠内的环
+      const ranked = rankPlanets(
+        layout.sites.map(site => ({ id: site.id, heat: site.heat, heatAt: site.heatAt, sortOrder: site.sortOrder })),
+        data.now
+      )
+      const siteById = new Map(layout.sites.map(site => [site.id, site]))
+      for (const slot of assignOrbits(ranked.map(planet => planet.id))) {
+        const site = siteById.get(slot.id)
+        // 一定找得到：轨道槽位就是按这些星球分的
+        if (!site) continue
+        // 偶数环正转、奇数环反转，越靠外转得越慢
+        const direction = slot.ring % 2 === 0 ? 1 : -1
+        const orbitSpeed = (0.32 / (1 + slot.ring * 0.4)) * direction
+        this.createPlanet(site, group, category.id, slot, orbitSpeed)
+      }
 
       // 航线：主星到星团核心的一条细线，越热的星团越亮
       if (category.visible) {
@@ -426,16 +443,20 @@ export class StarScene {
         center,
         axis,
         radius: spec.radius,
-        orbitRadius: layout.rings.length === 0 ? 0 : RING_BASE + (layout.rings.length - 1) * RING_GAP,
+        orbitRadius: layout.rings.length === 0 ? 0 : ringRadius(layout.rings.length - 1, 1),
         rank: placement.rank,
-        accent
+        accent,
+        // 初值对应「远离」；之后每帧重算
+        proximity: 0,
+        timeScale: timeScaleFor(0),
+        spread: spreadFor(0),
+        orbits
       })
     })
 
     // 包围球的球心固定在原点，半径取到最远的可见星团：保证全景里不会有星团被裁掉
     let extent = 0
-    for (const cluster of this.clusters.values()) {
-      if (!cluster.group.visible) continue
+    for (const cluster of this.shownClusters()) {
       extent = Math.max(extent, cluster.center.length() + cluster.radius)
     }
     // 星图很小时退到包围球半径的下限：没有星团时镜头也要退到能看见一颗大小适中的主星
@@ -469,7 +490,9 @@ export class StarScene {
 
     this.starField.rotation.y = time * 0.006
 
-    // 星团核心呼吸 + 拖拽目标高亮
+    const aspect = this.width / this.height
+
+    // 星团：核心呼吸 + 拖拽目标高亮 + 时间膨胀
     for (const cluster of this.clusters.values()) {
       const isDropTarget = this.dropClusterId === cluster.id
       // 基准半径随星球数变大；拖拽落点在它上面再放大
@@ -477,21 +500,43 @@ export class StarScene {
       const current = cluster.core.scale.x
       cluster.core.scale.setScalar(current + (targetScale - current) * 0.15)
       cluster.coreMaterial.emissiveIntensity = 1.15 + Math.sin(time * 1.6 + cluster.center.x) * 0.25
+
+      // 时间膨胀：镜头越靠近，这个星团的时间越慢、环越展开、轨道线越清晰。
+      // 接近度每个星团每帧只在这里算一次，星球与轨道环都读存下来的值
+      const proximity = proximityForView(this.camera.position.distanceTo(cluster.center), cluster.radius, aspect)
+      // 悬停在这个星团上（没悬停到具体星球）时，整个星团再放慢一档
+      const hovered = this.hover?.kind === 'cluster' && this.hover.id === cluster.id
+      cluster.proximity = proximity
+      cluster.timeScale = timeScaleFor(proximity) * (hovered ? DILATION.hoverClusterTimeScale : 1)
+      cluster.spread = spreadFor(proximity)
+
+      const orbitOpacity = orbitLineOpacityFor(proximity)
+      for (const orbit of cluster.orbits) {
+        orbit.line.scale.set(cluster.spread, 1, cluster.spread)
+        orbit.material.opacity = orbitOpacity
+      }
     }
+
+    // 悬停锁定的平滑系数：由这一帧的时长算，帧率不同时逼近的快慢一致
+    const lockRate = dt > 0 ? 1 - Math.exp(-dt / DILATION.hoverLockSeconds) : 0
 
     // 星球
     for (const node of this.planets.values()) {
+      // 星球总是随它所在的星团一起建出来的，这里取不到只是类型上的可能
+      const cluster = this.clusters.get(node.clusterId)
+      if (!cluster) continue
       const visual = statusVisual(node.status)
 
-      // 轨道运动（拖拽中的星球暂停）
+      // 悬停锁定：正被悬停的星球平滑降到停住，指针移开后平滑回到所在星团的流速
+      const locked = this.hover?.kind === 'planet' && this.hover.id === node.id
+      node.hoverScale += ((locked ? 0 : 1) - node.hoverScale) * lockRate
+
+      // 轨道运动（拖拽中的星球暂停）：角度跟着星团的时间流速与悬停锁定推进，半径跟着展开程度缩放
       if (!node.dragging) {
-        node.orbitAngle += node.orbitSpeed * dt
+        node.orbitAngle += node.orbitSpeed * cluster.timeScale * node.hoverScale * dt
         const bob = visual.bob * Math.sin(time * 1.3 + node.phase)
-        node.group.position.set(
-          Math.cos(node.orbitAngle) * node.orbitRadius,
-          bob,
-          Math.sin(node.orbitAngle) * node.orbitRadius
-        )
+        const radius = ringRadius(node.ring, cluster.spread)
+        node.group.position.set(Math.cos(node.orbitAngle) * radius, bob, Math.sin(node.orbitAngle) * radius)
       }
 
       // 自转
@@ -551,7 +596,9 @@ export class StarScene {
       node.group.getWorldPosition(this.tmpVector)
       this.tmpVector2.copy(this.camera.position).sub(this.tmpVector).normalize()
       node.iconSprite.position.copy(this.tmpVector2).multiplyScalar(PLANET_RADIUS * 1.05)
-      ;(node.iconSprite.material as THREE.SpriteMaterial).opacity = 0.35 + node.dim * 0.65
+      // 图标随接近度变淡（远处隐约可见），搜索淡化照旧叠加在它上面
+      ;(node.iconSprite.material as THREE.SpriteMaterial).opacity =
+        iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
     }
 
     this.renderer.render(this.world, this.camera)
@@ -634,17 +681,14 @@ export class StarScene {
     const point = new THREE.Vector3()
 
     const planets: ScenePoints['planets'] = []
-    for (const node of this.planets.values()) {
-      // 隐藏的星团整组不参与拾取，它的星球也不返回
-      if (!this.isShown(node)) continue
+    for (const node of this.shownPlanets()) {
       node.group.getWorldPosition(point)
       const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
       if (projected) planets.push({ id: node.id, clusterId: node.clusterId, ...projected })
     }
 
     const clusters: ClusterScreen[] = []
-    for (const cluster of this.clusters.values()) {
-      if (!cluster.group.visible) continue
+    for (const cluster of this.shownClusters()) {
       cluster.core.getWorldPosition(point)
       const center = this.project(point, 0)
       // 核心在镜头背后：整个星团都不返回
@@ -731,8 +775,7 @@ export class StarScene {
     const point = new THREE.Vector3()
 
     const clusters: StarMapDebug['clusters'] = []
-    for (const cluster of this.clusters.values()) {
-      if (!cluster.group.visible) continue
+    for (const cluster of this.shownClusters()) {
       clusters.push({
         id: cluster.id,
         name: cluster.name,
@@ -740,21 +783,26 @@ export class StarScene {
         radius: cluster.radius,
         rank: cluster.rank,
         accent: cluster.accent,
+        proximity: cluster.proximity,
+        timeScale: cluster.timeScale,
         behind: this.viewDepth(cluster.core.getWorldPosition(point)) <= 0,
         screen: toScreen(clusterScreens.get(cluster.id))
       })
     }
 
     const planets: StarMapDebug['planets'] = []
-    for (const node of this.planets.values()) {
-      if (!this.isShown(node)) continue
+    for (const node of this.shownPlanets()) {
+      // shownPlanets 只产出显示着的星团里的星球，所在的星团一定取得到
+      const cluster = this.clusters.get(node.clusterId)
+      if (!cluster) continue
       node.group.getWorldPosition(point)
       planets.push({
         id: node.id,
         name: node.name,
         clusterId: node.clusterId,
         position: vec3(point.x, point.y, point.z),
-        orbitRadius: node.orbitRadius,
+        orbitRadius: ringRadius(node.ring, cluster.spread),
+        timeScale: cluster.timeScale * node.hoverScale,
         behind: this.viewDepth(point) <= 0,
         screen: toScreen(planetScreens.get(node.id))
       })
@@ -812,17 +860,28 @@ export class StarScene {
     this.rootGroup.add(halo)
   }
 
-  /** 星球所在的星团是否显示着：隐藏的分类只占位，整组不显示、不参与拾取 */
-  private isShown(node: PlanetNode): boolean {
-    return this.clusters.get(node.clusterId)?.group.visible === true
+  /**
+   * 显示着的星团。隐藏的分类只占位：整组不显示、不参与拾取、不计入包围球——
+   * 各处「跳过隐藏星团」的遍历只认这两个生成器
+   */
+  private *shownClusters(): Generator<ClusterNode> {
+    for (const cluster of this.clusters.values()) {
+      if (cluster.group.visible) yield cluster
+    }
+  }
+
+  /** 显示着的星团里的星球：所在的星团被隐藏时，星球也不显示、不参与拾取 */
+  private *shownPlanets(): Generator<PlanetNode> {
+    for (const node of this.planets.values()) {
+      if (this.clusters.get(node.clusterId)?.group.visible) yield node
+    }
   }
 
   private createPlanet(
     site: SceneWebsite,
     clusterGroup: THREE.Group,
     clusterId: number,
-    orbitRadius: number,
-    orbitAngle: number,
+    slot: OrbitSlot,
     orbitSpeed: number
   ): void {
     const status = site.status
@@ -935,9 +994,10 @@ export class StarScene {
       scanRing,
       scanMaterial,
       iconSprite,
-      orbitRadius,
-      orbitAngle,
+      ring: slot.ring,
+      orbitAngle: slot.angle,
       orbitSpeed,
+      hoverScale: 1,
       status,
       dim: 1,
       dimTarget: 1,

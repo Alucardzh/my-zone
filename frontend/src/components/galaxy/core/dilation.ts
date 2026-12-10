@@ -23,6 +23,19 @@ export function proximity(cameraDistance: number, clusterRadius: number): number
   return 1 - smoothstep(DILATION.nearRadii, DILATION.farRadii, cameraDistance / clusterRadius)
 }
 
+/**
+ * 按画面的宽高比折算镜头距离后再算接近度。场景里一律用它，aspect 取画布宽 ÷ 高。
+ *
+ * 聚焦距离是按较小的那个视场角算的（星团要占满视口较短的一边）：竖屏时水平视场角更小，
+ * 镜头就得离星团更远——宽高比 0.46 的手机竖屏约 7.5 倍星团半径，横屏是 3.45 倍。
+ * 直接拿这个距离算的话竖屏聚焦后接近度只有约 0.5，几乎没有时间膨胀。
+ * 距离乘上 min(1, aspect) 之后，同一个星团横屏、竖屏聚焦到的接近度一致；
+ * 横屏（aspect ≥ 1）时它与 proximity 相同。
+ */
+export function proximityForView(cameraDistance: number, clusterRadius: number, aspect: number): number {
+  return proximity(cameraDistance * Math.min(1, aspect), clusterRadius)
+}
+
 /** 时间流速：远离时 1（原速），贴近时降到 DILATION.nearTimeScale（近乎静止） */
 export function timeScaleFor(p: number): number {
   return 1 + (DILATION.nearTimeScale - 1) * p

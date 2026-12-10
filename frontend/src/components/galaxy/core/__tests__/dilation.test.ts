@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { proximity, timeScaleFor, spreadFor, orbitLineOpacityFor, iconOpacityFor } from '../dilation'
+import { proximity, proximityForView, timeScaleFor, spreadFor, orbitLineOpacityFor, iconOpacityFor } from '../dilation'
 
 describe('proximity', () => {
   it('镜头在 3 倍星团半径以内接近度为 1，12 倍以外为 0', () => {
@@ -16,6 +16,21 @@ describe('proximity', () => {
   })
   it('星团半径为 0 时不产生 NaN', () => expect(Number.isNaN(proximity(10, 0))).toBe(false))
   it('半径与距离都为 0 时接近度为 0', () => expect(proximity(0, 0)).toBe(0))
+})
+
+describe('proximityForView', () => {
+  it('横屏（aspect ≥ 1）时与 proximity 相同', () => {
+    expect(proximityForView(50, 10, 1.6)).toBe(proximity(50, 10))
+  })
+  it('竖屏聚焦距离（7.46 倍星团半径）下接近度大于 0.99', () => {
+    expect(proximityForView(74.6, 10, 0.462)).toBeGreaterThan(0.99)
+  })
+  it('竖屏全景距离（35 倍星团半径）下接近度为 0', () => {
+    expect(proximityForView(350, 10, 0.462)).toBe(0)
+  })
+  it('aspect 超过 1 后不再影响结果：aspect 为 2 与为 1 相同', () => {
+    expect(proximityForView(50, 10, 2)).toBe(proximityForView(50, 10, 1))
+  })
 })
 
 describe('各系数', () => {
