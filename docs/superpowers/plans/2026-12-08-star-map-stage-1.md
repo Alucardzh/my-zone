@@ -902,7 +902,7 @@ git commit -m "星图阶段1：星团改为三维星图布局，加入主星与�
 - Produces（`StarScene` 新增，并删除 `pickByRay`）：`beginPlanetDrag(id: number): void`（记下「过该星球当前位置、垂直于视线」的平面并冻结它的公转）、`dragPlanetTo(id: number, ndcX: number, ndcY: number): boolean`（返回星球是否被挪到了指针上：没在拖这颗星球、它已不在场景里、射线与拖拽平面没有交点时为 `false`）、`setDropTarget(clusterId: number | null): void`（高亮目标星团的核心，沿用现有的放大效果）、`endDrag(): void`（清掉高亮，星球回到公转位置）。`dragPlanetOnPlane` 一并删除。
 - `screenPoints()` 里星团的 `radius` 加封顶（规则见 Step 1）。
 - Produces（`core/picking.ts`，各带单测）：
-  - `silhouetteRadius(radius: number, depth: number, pixelsPerUnitAtDepth: number): number`——球在屏幕上可见轮廓的半径：`depth <= radius`（镜头在球内或球面上）时为 `Infinity`，否则 `radius ÷ √(depth² − radius²) × pixelsPerUnitAtDepth`。球面比球心更靠近镜头，轮廓比「半径 × 球心处的每单位像素数」略大（半径 1.5、距离 4 时约 391 像素对 362 像素）。
+  - `silhouetteRadius(radius: number, depth: number, pixelsPerUnitAtDepth: number): number`——球在屏幕上可见轮廓的半径：`depth <= radius`（镜头在球内或球面上）时为 `Infinity`，否则 `radius ÷ √(depth² − radius²) × pixelsPerUnitAtDepth × depth`（焦距 = 每单位像素数 × 距离；屏幕半径 = 焦距 × tan α，sin α = radius ÷ depth）。球面比球心更靠近镜头，轮廓比「半径 × 球心处的每单位像素数」略大（半径 1.5、距离 4 时约 391 像素对 362 像素）。
   - `orbitDiscRadius(sampleMaxDistance: number, capPx: number, coreSilhouettePx: number): number`——`max(coreSilhouettePx, min(sampleMaxDistance, capPx))`。
   - `pickDropTarget(at: { x: number; y: number }, clusters: ClusterScreen[], excludeClusterId: number, maxDistancePx: number = PICKING.dropTargetPx): number | null`——离 `at` 不超过 `maxDistancePx` 的星团里离 `at` 最近的一个，屏幕距离并列取 `depth` 小者；排除 `excludeClusterId`；没有则 `null`。
 - `GalaxyView.vue` 的指针逻辑：
