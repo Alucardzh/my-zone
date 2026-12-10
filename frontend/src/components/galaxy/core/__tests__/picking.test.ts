@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { pickAt, pickDropTarget, orbitDiscRadius, resolveClick, silhouetteRadius, type PlanetScreen, type ClusterScreen, type PressedTarget } from '../picking'
+import { pickAt, pickDropTarget, orbitDiscRadius, planetMinHitRadius, resolveClick, silhouetteRadius, type PlanetScreen, type ClusterScreen, type PressedTarget } from '../picking'
 
 const P = (id: number, x: number, y: number, radius = 6, depth = 50): PlanetScreen => ({ id, x, y, radius, depth })
 const C = (id: number, x: number, y: number, radius: number, depth = 100): ClusterScreen => ({ id, x, y, radius, depth })
@@ -21,6 +21,18 @@ describe('pickAt', () => {
   })
   it('星球优先于它所在的星团', () =>
     expect(pickAt(5, 0, [P(7, 0, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
+  it('带 minRadius 的星球按它当下限：命中半径 = max(渲染半径 × 系数 + 余量, minRadius)', () => {
+    // 3.86 × 1.25 + 4 = 8.825，大于下限 8：8 处命中、9 处不命中（下限仍是缺省的 16 的话 9 处也命中）
+    const planet = { ...P(1, 0, 0, 3.86), minRadius: 8 }
+    expect(pickAt(8, 0, [planet], [])).toEqual({ kind: 'planet', id: 1 })
+    expect(pickAt(9, 0, [planet], [])).toBeNull()
+  })
+  it('星球与星团核心都命中时取离指针近的：核心更近，点中星团', () =>
+    expect(pickAt(4, 0, [P(7, 10, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'cluster', id: 3 }))
+  it('星球与星团核心都命中时取离指针近的：星球更近，点中星球', () =>
+    expect(pickAt(8, 0, [P(7, 10, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
+  it('星球与星团核心离指针一样近：星球优先（它画在核心前面）', () =>
+    expect(pickAt(5, 0, [P(7, 10, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
   it('什么都没点中返回 null', () => expect(pickAt(500, 500, [P(1, 0, 0)], [C(3, 0, 0, 80)])).toBeNull())
 })
 
@@ -40,6 +52,18 @@ describe('resolveClick', () => {
   it('没有按下记录或目标已不存在：null', () => {
     expect(resolveClick(null, { x: 0, y: 0 }, { x: 0, y: 0 })).toBeNull()
     expect(resolveClick({ pick: { kind: 'planet', id: 1 }, pointer: { x: 0, y: 0 }, object: { x: 0, y: 0 } }, { x: 0, y: 0 }, null)).toBeNull()
+  })
+})
+
+describe('planetMinHitRadius', () => {
+  it('随接近度从 planetMinFarPx（远离）过渡到 planetMinPx（贴近）', () => {
+    expect(planetMinHitRadius(0)).toBe(8)
+    expect(planetMinHitRadius(0.5)).toBe(12)
+    expect(planetMinHitRadius(1)).toBe(16)
+  })
+  it('接近度越界按 0 / 1 算', () => {
+    expect(planetMinHitRadius(-1)).toBe(8)
+    expect(planetMinHitRadius(2)).toBe(16)
   })
 })
 

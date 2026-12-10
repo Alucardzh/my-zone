@@ -84,7 +84,8 @@ export const ORBIT = {
 
 // 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 与 orbitSamplePoints 无单位）
 export const PICKING = {
-  planetMinPx: 16, // 星球最小可点半径（像素，太小也能点中）
+  planetMinPx: 16, // 贴近时星球的最小可点半径（像素，太小也能点中）；远离时过渡到 planetMinFarPx，见 core/picking.ts 的 planetMinHitRadius
+  planetMinFarPx: 8, // 镜头远离时星球的最小可点半径（像素）；固定的 16 像素会盖住全景下的星团核心，见设计文档 §5.6
   planetScale: 1.25, // 可点半径 = 渲染半径 × 该系数（无单位）
   planetPadPx: 4, // 可点半径在渲染半径之外的额外余量（像素）
   clusterCorePx: 20, // 星团核心的命中半径（像素）

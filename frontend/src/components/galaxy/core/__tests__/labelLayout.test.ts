@@ -76,3 +76,21 @@ describe('labelKey / parseLabelKey', () => {
     expect(parseLabelKey('cluster:99999999999999999999')).toBeNull()
   })
 })
+
+describe('placeLabels 的矩形障碍（盖在标注上面的 HUD 面板）', () => {
+  // L 的标注矩形是 100 × 20，四周再外扩 4 像素：中心在 (x, y) 时占 [x − 54, x + 54] × [y − 14, y + 14]
+  const panel = { left: 150, top: 90, right: 260, bottom: 130 }
+  it('挡住与它相交的标注', () => expect(shown(placeLabels([L('a', 200, 100, 1)], [panel], VP))).toEqual([]))
+  it('相切也算相交：标注的左边恰好贴着面板的右边', () => {
+    expect(shown(placeLabels([L('a', 314, 100, 1)], [panel], VP))).toEqual([])
+    // 再离开 0.01 像素就不相交了
+    expect(shown(placeLabels([L('a', 314.01, 100, 1)], [panel], VP))).toEqual(['a'])
+  })
+  it('不相交的不挡', () => {
+    expect(shown(placeLabels([L('a', 420, 100, 1)], [panel], VP))).toEqual(['a'])
+    expect(shown(placeLabels([L('a', 200, 300, 1)], [panel], VP))).toEqual(['a'])
+  })
+  it('forced 的不被挡', () => expect(shown(placeLabels([L('a', 200, 100, 1, true)], [panel], VP))).toEqual(['a']))
+  it('圆与矩形可以混着给', () =>
+    expect(shown(placeLabels([L('a', 500, 100, 1), L('b', 200, 100, 1), L('c', 700, 100, 1)], [{ x: 500, y: 100, radius: 10 }, panel], VP))).toEqual(['c']))
+})

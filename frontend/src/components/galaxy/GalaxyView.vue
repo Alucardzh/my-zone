@@ -2,15 +2,21 @@
   <div ref="rootRef" class="relative h-full w-full overflow-hidden select-none">
     <canvas ref="canvasRef" class="block h-full w-full cursor-grab touch-none outline-none"></canvas>
 
-    <!-- DOM 标注图层：星团与星球的名字。节点由 StarScene 的标注图层创建和摆放，这里只提供容器 -->
-    <div ref="labelHostRef" class="pointer-events-none absolute inset-0 z-10"></div>
+    <!-- DOM 标注图层：星团与星球的名字。节点由 StarScene 的标注图层创建和摆放，这里只提供容器。
+         手势进行中带 data-gesture="active"：标注不接指针事件，光标与悬停都交给画布 -->
+    <div
+      ref="labelHostRef"
+      class="group pointer-events-none absolute inset-0 z-10"
+      :data-gesture="gestureActive ? 'active' : undefined"
+    ></div>
 
     <!-- 聚焦标牌：聚焦着的星团的名称、星球数与各状态的数量。
-         编辑模式下提示条是居中的，标牌下移一行（top-32）给它让位 -->
+         编辑模式下提示条是居中的，标牌下移到 top-36（144 像素）给它让位：提示条在窄屏下会折成三行，底边约 140 像素 -->
     <div
       v-if="focusPlaque"
+      ref="plaqueRef"
       class="pointer-events-none absolute left-5 z-10 max-w-xs rounded-2xl border border-white/10 bg-[#0a0f1c]/70 px-4 py-3 backdrop-blur-md"
-      :class="uiStore.isEditMode ? 'top-32' : 'top-20'"
+      :class="uiStore.isEditMode ? 'top-36' : 'top-20'"
     >
       <div class="flex items-center gap-2">
         <span class="size-2.5 shrink-0 rounded-full" :style="{ backgroundColor: focusPlaque.accent }"></span>
@@ -71,6 +77,7 @@
     <!-- 编辑模式提示 -->
     <div
       v-if="uiStore.isEditMode"
+      ref="editHintRef"
       class="pointer-events-none absolute left-1/2 top-20 z-10 -translate-x-1/2 rounded-full border border-primary-400/40 bg-primary-900/40 px-4 py-1.5 text-xs text-primary-200 backdrop-blur-md"
     >
       编辑模式：点击星球编辑 · 拖拽星球可移动到其他星团 · 右键打开菜单
@@ -79,6 +86,7 @@
     <!-- 回到全景 -->
     <button
       v-if="uiStore.focusedCategoryId !== null"
+      ref="overviewButtonRef"
       class="absolute bottom-5 left-5 z-10 flex items-center gap-2 rounded-full border border-white/10 bg-[#0a0f1c]/80 px-4 py-2 text-sm text-slate-200 backdrop-blur-md transition-colors hover:border-white/20 hover:text-white"
       @click="uiStore.focusCategory(null)"
     >
@@ -88,6 +96,7 @@
 
     <!-- 图例 -->
     <div
+      ref="legendRef"
       class="pointer-events-none absolute bottom-5 right-5 z-10 hidden items-center gap-4 rounded-full border border-white/10 bg-[#0a0f1c]/70 px-4 py-2 text-xs text-slate-300 backdrop-blur-md sm:flex"
     >
       <span class="flex items-center gap-1.5">
@@ -107,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useWebsitesStore } from '@/stores/websites'
 import { useUIStore } from '@/stores/ui'
 import { useToastStore } from '@/stores/toast'
@@ -115,7 +124,7 @@ import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
-import { parseLabelKey } from './core/labelLayout'
+import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig } from './core/cameraRig'
 import { CAMERA, PICKING } from './settings'
@@ -136,6 +145,11 @@ const rootRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 // DOM 标注图层的容器：挂载时交给场景（scene.attachLabels）
 const labelHostRef = ref<HTMLDivElement | null>(null)
+// 盖在标注上面的四块 HUD 面板：它们是标注的障碍，量出来交给场景（见 measureLabelBlocks）
+const plaqueRef = ref<HTMLDivElement | null>(null)
+const editHintRef = ref<HTMLDivElement | null>(null)
+const overviewButtonRef = ref<HTMLButtonElement | null>(null)
+const legendRef = ref<HTMLDivElement | null>(null)
 const hasClusters = computed(() => websitesStore.visibleCategories.length > 0)
 
 const tooltip = ref({ visible: false, x: 0, y: 0, name: '', status: '', dotClass: '' })
@@ -246,6 +260,8 @@ const drag = {
   action: null as DragAction | null, // 候选或正在进行的行为；null = 没有手势，或拖动已被作废
   planetId: null as number | null, // 编辑模式下按住的星球：越过阈值后拖它
   homeClusterId: null as number | null, // 按住的星球所在的星团：按下时从同一份屏幕点里记下，拖动时它不能当落点
+  grabX: 0, // 按下时指针相对被按目标的偏移（画布像素）：拖星球时从指针位置里减掉，星球不跳到指针下
+  grabY: 0,
   pinchIds: [] as number[], // 双指手势里的两根指针
   pinchDistance: 0, // 上一次移动时的两指距离（像素）
   pinchX: 0, // 上一次移动时的两指中点
@@ -253,6 +269,8 @@ const drag = {
 }
 // 按下着的指针：pointerId → 最近一次位置。拖动只认表里的指针
 const activePointers = new Map<number, { x: number; y: number }>()
+// 手势进行中（按下时置 true，手势结束或指针被全部取消时清）：标注宿主带着 data-gesture="active"，标注就不接指针事件
+const gestureActive = ref(false)
 // 多指手势抬了一根、但还有手指按着：在它们全部抬起之前不再接受新的手势（不要在只剩一根手指时突然变成环绕）
 let gestureOver = false
 let dropClusterId: number | null = null
@@ -402,6 +420,34 @@ const canvasPoint = (point: { clientX: number; clientY: number }): { x: number; 
   return { x: point.clientX - rect.left, y: point.clientY - rect.top }
 }
 
+// 量出盖在标注上面的 HUD 面板，交给场景当标注的障碍——面板让指针事件穿过去，被盖住的标注看不见却还能悬停和点击。
+// 只量此刻显示着的（v-if 没渲染、或者被 CSS 藏起来的，offsetParent 为空；再滤掉量不出宽高的），
+// 坐标换算成画布坐标；矩形对象反复改写，不每次新分配。
+// 只在面板可能变了的时候调（聚焦 / 编辑模式 / 状态 / 结构变化之后、尺寸变化之后），每帧不读布局
+const labelBlockPool: RectObstacle[] = []
+const labelBlocks: RectObstacle[] = []
+const measureLabelBlocks = () => {
+  const canvasRect = canvasRef.value?.getBoundingClientRect()
+  if (!canvasRect || !scene) return
+
+  const panels = [plaqueRef.value, editHintRef.value, overviewButtonRef.value, legendRef.value]
+  let count = 0
+  for (const panel of panels) {
+    if (!panel || panel.offsetParent === null) continue
+    const rect = panel.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) continue
+    const block = labelBlockPool[count] ?? (labelBlockPool[count] = { left: 0, top: 0, right: 0, bottom: 0 })
+    block.left = rect.left - canvasRect.left
+    block.top = rect.top - canvasRect.top
+    block.right = rect.right - canvasRect.left
+    block.bottom = rect.bottom - canvasRect.top
+    labelBlocks[count] = block
+    count++
+  }
+  labelBlocks.length = count
+  scene.setLabelBlocks(labelBlocks)
+}
+
 // 目标在同一次 screenPoints() 里的屏幕位置：星球取它的位置，星团取核心的；
 // 目标不在返回里（被隐藏、到了镜头背后）时为 null
 const screenPositionOf = (pick: Pick, points: ScenePoints): { x: number; y: number } | null => {
@@ -427,10 +473,13 @@ const endGesture = () => {
   drag.pointerId = -1
   drag.planetId = null
   drag.homeClusterId = null
+  drag.grabX = 0
+  drag.grabY = 0
   drag.pinchIds = []
   dropClusterId = null
   pressed = null
   gestureOver = activePointers.size > 0
+  gestureActive.value = false
   if (wasDragging) setCursor('grab')
 }
 
@@ -450,6 +499,8 @@ const onPointerDown = (event: PointerEvent, labelPick: Pick | null = null) => {
 
   // 上一轮多指手势还没收尾：这根指针只记进表里，不开始新的手势
   if (gestureOver) return
+  // 从这里起手势开始：标注不再接指针事件，光标与悬停都交给画布
+  gestureActive.value = true
 
   if (activePointers.size === 1) {
     // 第一根指针：记下按键与起点，定下候选动作
@@ -468,6 +519,9 @@ const onPointerDown = (event: PointerEvent, labelPick: Pick | null = null) => {
     const pick = labelPick ?? pickOnScreen(at, points)
     const object = screenPositionOf(pick, points)
     pressed = pick && object ? { pick, pointer: at, object } : null
+    // 记下抓取偏移（指针 − 目标的屏幕位置）：拖星球时星球保持在这一刻相对指针的位置，不跳到指针下
+    drag.grabX = object ? at.x - object.x : 0
+    drag.grabY = object ? at.y - object.y : 0
     // 先看按键：右键、中键、Shift + 左键一律平移，即使按在星球上；
     // 其余——不带 Shift 的左键在编辑模式下按在星球上是拖星球，别的（左键、触屏）是环绕
     const pans = !touch && (event.button !== 0 || event.shiftKey)
@@ -570,8 +624,9 @@ const onPointerMove = (event: PointerEvent) => {
   if (!drag.action) return
 
   if (drag.action === 'planet') {
-    // 编辑模式：星球在垂直于视线的平面上跟着指针走，落点按指针的屏幕位置找
-    const ndc = updatePointer(event)
+    // 编辑模式：星球在垂直于视线的平面上跟着指针走，落点按指针的屏幕位置找。
+    // 交给星球的是减去抓取偏移之后的指针位置：从标注上起拖时星球也不会跳到指针下
+    const ndc = updatePointer({ clientX: event.clientX - drag.grabX, clientY: event.clientY - drag.grabY })
     const at = canvasPoint(event)
     const planetId = drag.planetId
     const homeClusterId = drag.homeClusterId
@@ -687,6 +742,7 @@ const cancelAllPointers = () => {
   for (const pointerId of [...activePointers.keys()]) cancelPointer(pointerId)
   activePointers.clear()
   gestureOver = false
+  gestureActive.value = false
   setCursor('grab')
   // 悬停也一并清掉：之后没有按键的移动不一定再来，星球提示会一直留在屏幕上
   clearHover()
@@ -703,7 +759,8 @@ const onPointerLeave = () => {
   if (activePointers.size === 0) clearHover()
 }
 
-// 滚轮：朝指针所在的位置推进 / 后退
+// 滚轮：朝指针所在的位置推进 / 后退。
+// 监听挂在根元素上（不是画布）：指针停在标注节点上时滚轮事件不经过画布，挂在画布上就不缩放了
 const onWheel = (event: WheelEvent) => {
   event.preventDefault()
   const ndc = updatePointer(event)
@@ -930,7 +987,7 @@ onMounted(() => {
   canvas.addEventListener('pointercancel', onPointerCancel)
   canvas.addEventListener('lostpointercapture', onPointerCancel)
   canvas.addEventListener('pointerleave', onPointerLeave)
-  canvas.addEventListener('wheel', onWheel, { passive: false })
+  root.addEventListener('wheel', onWheel, { passive: false })
   canvas.addEventListener('contextmenu', onContextMenu)
   canvas.addEventListener('dblclick', onDoubleClick)
   // Esc 在 window 上监听：焦点落在画布之外（比如侧边栏的按钮上）时也要能回到全景
@@ -939,7 +996,11 @@ onMounted(() => {
   window.addEventListener('blur', cancelAllPointers)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
-  resizeObserver = new ResizeObserver(() => created.resize(root.clientWidth, root.clientHeight))
+  // 尺寸变了，HUD 面板在画布里的位置也跟着变：等这一轮布局落定（nextTick）再量
+  resizeObserver = new ResizeObserver(() => {
+    created.resize(root.clientWidth, root.clientHeight)
+    void nextTick(measureLabelBlocks)
+  })
   resizeObserver.observe(root)
 
   // 开发钩子：浏览器控制台里用 __starmap.rig / __starmap.scene 查看镜头与场景
@@ -960,7 +1021,7 @@ onBeforeUnmount(() => {
   canvas?.removeEventListener('pointercancel', onPointerCancel)
   canvas?.removeEventListener('lostpointercapture', onPointerCancel)
   canvas?.removeEventListener('pointerleave', onPointerLeave)
-  canvas?.removeEventListener('wheel', onWheel)
+  rootRef.value?.removeEventListener('wheel', onWheel)
   canvas?.removeEventListener('contextmenu', onContextMenu)
   canvas?.removeEventListener('dblclick', onDoubleClick)
   window.removeEventListener('keydown', onKeyDown)
@@ -1015,6 +1076,14 @@ watch(statusKey, () =>
       status: site.connectionStatus?.urlStatus ?? ConnectionStatus.UNTESTED
     }))
   )
+)
+// HUD 面板显示 / 隐藏 / 内容变了，它盖住标注的范围就变了：等 DOM 更新完（post）再量一次
+watch(
+  [() => uiStore.focusedCategoryId, () => uiStore.isEditMode, statusKey, structureKey],
+  () => {
+    void nextTick(measureLabelBlocks)
+  },
+  { flush: 'post' }
 )
 watch(() => websitesStore.searchQuery, () => scene?.setDimmed(searchKeepIds()))
 watch(() => uiStore.isEditMode, on => scene?.setEditMode(on))

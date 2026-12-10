@@ -4,7 +4,7 @@
 // 悬停与按下不在这里处理，只带着 key 转给 onHover / onPointerDown——标注等同它的目标，判定都在 GalaxyView。
 
 import { LABELS } from '../settings'
-import { placeLabels, type LabelCandidate, type Obstacle } from '../core/labelLayout'
+import { placeLabels, type LabelCandidate, type LabelObstacle } from '../core/labelLayout'
 
 /** 图层里的一条标注（sync 的输入）：key 形如 cluster:3 / planet:12；detail 是星团的星球数，accent 是星团主色 */
 export interface LabelItem {
@@ -56,9 +56,10 @@ interface LabelNode {
 }
 
 // 两种标注共用的外层类。left-0 top-0 加 transform 定位，横向居中交给 translateX(-50%)——
-// 不拿缓存的宽度去减：字体加载前后文字宽度会变，减出来的位置会错
+// 不拿缓存的宽度去减：字体加载前后文字宽度会变，减出来的位置会错。
+// 末尾那条：宿主带 group，手势进行中带 data-gesture="active"，这时标注不接指针事件（光标与悬停都交给画布）
 const BASE_CLASS =
-  'pointer-events-auto absolute left-0 top-0 flex touch-none cursor-pointer select-none whitespace-nowrap leading-4'
+  'pointer-events-auto absolute left-0 top-0 flex touch-none cursor-pointer select-none whitespace-nowrap leading-4 group-data-[gesture=active]:pointer-events-none'
 // 节点带 group、data-highlight="true" 时子元素的文字换成主色
 const HIGHLIGHT_TEXT_CLASS = 'group-data-[highlight=true]:text-[color:var(--primary-400)]'
 // 高亮时的边框色（主色的一半透明度）
@@ -120,10 +121,13 @@ export class LabelLayer {
     }
     this.measureAll()
 
-    // 字体加载完成之后文字的宽度会变，那时再量一次（图层已经释放就跳过）
-    document.fonts.ready.then(() => {
-      if (!this.disposed) this.measureAll()
-    })
+    // 字体还在加载时，加载完成之后文字的宽度会变：那时再量一次（图层已经释放就跳过）。
+    // 字体早就加载完了尺寸就不会再变，不必挂回调
+    if (document.fonts.status === 'loading') {
+      document.fonts.ready.then(() => {
+        if (!this.disposed) this.measureAll()
+      })
+    }
   }
 
   /**
@@ -131,7 +135,7 @@ export class LabelLayer {
    * 显示着的（避让通过的）目标不透明度取 baseOpacity；让位的和这一帧没有帧的，目标为 0。
    * 每帧只写 transform、opacity、visibility，不读布局；高亮与置顶变了才写属性。
    */
-  update(frames: LabelFrame[], obstacles: Obstacle[], viewport: { width: number; height: number }, dt: number): void {
+  update(frames: LabelFrame[], obstacles: LabelObstacle[], viewport: { width: number; height: number }, dt: number): void {
     // 先把这一帧的状态清空：没有帧的节点，目标不透明度就是 0（留在上一帧的值上就不会淡出了）
     for (const node of this.nodes.values()) {
       node.frame = null
@@ -197,8 +201,8 @@ export class LabelLayer {
     style.fontSize = `${item.kind === 'cluster' ? LABELS.clusterFontPx : LABELS.planetFontPx}px`
     style.letterSpacing = LABELS.letterSpacing
     style.textShadow = TEXT_SHADOW
-    style.willChange = 'transform, opacity'
-    // 还没有帧：先藏起来，第一次 update 给出不透明度之后再显示
+    // 还没有帧：先藏起来，第一次 update 给出不透明度之后再显示。
+    // will-change 不在这里设：它让节点各占一个合成层，只在节点可见期间才加（见 draw）
     style.visibility = 'hidden'
 
     let name: HTMLElement
@@ -299,6 +303,8 @@ export class LabelLayer {
       if (node.visible) {
         node.visible = false
         el.style.visibility = 'hidden'
+        // 藏起来的节点不必占着合成层
+        el.style.willChange = ''
       }
       return
     }
@@ -320,9 +326,10 @@ export class LabelLayer {
       }
     }
 
-    // 位置、高亮都写好了再显示，免得先在旧位置上闪一下
+    // 位置、高亮都写好了再显示，免得先在旧位置上闪一下；will-change 只在可见期间加上
     if (!node.visible) {
       node.visible = true
+      el.style.willChange = 'transform, opacity'
       el.style.visibility = ''
     }
     if (node.drawnOpacity !== node.opacity) {

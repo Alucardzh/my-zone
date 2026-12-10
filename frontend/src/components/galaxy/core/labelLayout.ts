@@ -20,12 +20,23 @@ export interface LabelCandidate {
   highlight: boolean
 }
 
-/** 障碍圆：标注要让开的屏幕区域（如星球本体） */
+/** 障碍圆：标注要让开的屏幕区域（如星球本体、星团核心） */
 export interface Obstacle {
   x: number
   y: number
   radius: number
 }
+
+/** 矩形障碍：盖在标注上面的一块 HUD 面板（画布坐标，像素） */
+export interface RectObstacle {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** 标注要让开的屏幕区域：障碍圆或矩形 */
+export type LabelObstacle = Obstacle | RectObstacle
 
 /** 布局结果：每个候选这帧是否可见 */
 export interface LabelPlacement {
@@ -62,11 +73,11 @@ function rectHitsCircle(r: Rect, cx: number, cy: number, radius: number): boolea
  * 每个候选的矩形 = 以 (x, y) 为中心的 width × height，四周各外扩 padding。
  * 完全在视口外（连 forced 在内）不可见；forced 只要不完全出视口就可见，
  * 且它的矩形不记入「已放置」——只保证自己显示，不挤掉别的候选。
- * 非forced：与已放置矩形或任一障碍圆相交则隐藏，否则可见并记入已放置。
+ * 非forced：与已放置矩形或任一障碍（圆、矩形都算，相切算相交）相交则隐藏，否则可见并记入已放置。
  */
 export function placeLabels(
   candidates: LabelCandidate[],
-  obstacles: Obstacle[],
+  obstacles: LabelObstacle[],
   viewport: { width: number; height: number },
   padding: number = LABELS.padding,
 ): LabelPlacement[] {
@@ -96,7 +107,7 @@ export function placeLabels(
     if (placed.some((r) => rectsIntersect(rect, r))) {
       return { key: c.key, visible: false }
     }
-    if (obstacles.some((o) => rectHitsCircle(rect, o.x, o.y, o.radius))) {
+    if (obstacles.some((o) => ('radius' in o ? rectHitsCircle(rect, o.x, o.y, o.radius) : rectsIntersect(rect, o)))) {
       return { key: c.key, visible: false }
     }
     placed.push(rect)

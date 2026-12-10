@@ -16,6 +16,8 @@ export interface ScreenPoint {
 export interface PlanetScreen extends ScreenPoint {
   id: number
   radius: number
+  /** 命中半径的下限（像素），缺省用 PICKING.planetMinPx */
+  minRadius?: number
 }
 
 /** 屏幕上的星团：id + 轨道盘半径（像素，核心之外的可点范围） */
@@ -28,11 +30,20 @@ export interface ClusterScreen extends ScreenPoint {
 export type Pick = { kind: 'planet'; id: number } | { kind: 'cluster'; id: number } | null
 
 /**
+ * 星球命中半径的下限（像素）：随所在星团的接近度从 planetMinFarPx（远离）过渡到 planetMinPx（贴近）；p 越界按 0 / 1 算
+ */
+export function planetMinHitRadius(proximity: number): number {
+  const p = Math.min(1, Math.max(0, proximity))
+  return PICKING.planetMinFarPx + (PICKING.planetMinPx - PICKING.planetMinFarPx) * p
+}
+
+/**
  * 指针在 (px, py) 时点中了什么。
- * 先看星球（优先于星团）：命中半径为 max(radius × planetScale + planetPadPx, planetMinPx)，
- * 多个命中取屏幕距离最小者，距离并列取 depth 小者（更靠前）。
- * 没有星球命中再看星团：到核心 ≤ clusterCorePx，或落在轨道盘半径内；
- * 多个命中取到核心最近者。都没有则返回 null。
+ * 星球与星团核心都算候选，取离指针屏幕距离最近的：
+ * - 星球的命中半径为 max(radius × planetScale + planetPadPx, minRadius)，minRadius 缺省是 planetMinPx；
+ *   多个星球之间距离并列时取 depth 小者（更靠前）。
+ * - 星团核心：到核心 ≤ clusterCorePx。星球与核心离指针一样近时星球优先（它画在核心前面）。
+ * 一个候选都没有、指针又落在某个星团的轨道盘半径内：算点中该星团，多个取到核心最近者。都没有则返回 null。
  */
 export function pickAt(
   px: number,
@@ -40,39 +51,47 @@ export function pickAt(
   planets: PlanetScreen[],
   clusters: ClusterScreen[],
 ): Pick {
-  let bestPlanet: PlanetScreen | null = null
-  let bestPlanetDist = Infinity
+  // 星球与星团核心都算候选，取离指针屏幕距离最近的；距离并列时星球优先（它画在核心前面），都是星球时取 depth 小的
+  let best: { kind: 'planet' | 'cluster'; id: number } | null = null
+  let bestDist = Infinity
+  let bestDepth = Infinity
   for (const p of planets) {
     const d = Math.hypot(px - p.x, py - p.y)
-    const hitRadius = Math.max(p.radius * PICKING.planetScale + PICKING.planetPadPx, PICKING.planetMinPx)
+    const hitRadius = Math.max(p.radius * PICKING.planetScale + PICKING.planetPadPx, p.minRadius ?? PICKING.planetMinPx)
     if (d > hitRadius) {
       continue
     }
-    if (bestPlanet === null || d < bestPlanetDist || (d === bestPlanetDist && p.depth < bestPlanet.depth)) {
-      bestPlanet = p
-      bestPlanetDist = d
+    if (best === null || d < bestDist || (d === bestDist && (best.kind === 'cluster' || p.depth < bestDepth))) {
+      best = { kind: 'planet', id: p.id }
+      bestDist = d
+      bestDepth = p.depth
     }
   }
-  if (bestPlanet !== null) {
-    return { kind: 'planet', id: bestPlanet.id }
+  for (const c of clusters) {
+    const d = Math.hypot(px - c.x, py - c.y)
+    if (d > PICKING.clusterCorePx) {
+      continue
+    }
+    if (best === null || d < bestDist) {
+      best = { kind: 'cluster', id: c.id }
+      bestDist = d
+    }
+  }
+  if (best !== null) {
+    return best
   }
 
+  // 没有星球命中、也不在任何核心的命中半径内：落在轨道盘里算点中星团，多个取到核心最近的
   let bestCluster: ClusterScreen | null = null
   let bestClusterDist = Infinity
   for (const c of clusters) {
     const d = Math.hypot(px - c.x, py - c.y)
-    if (d > PICKING.clusterCorePx && d > c.radius) {
-      continue
-    }
-    if (d < bestClusterDist) {
+    if (d <= c.radius && d < bestClusterDist) {
       bestCluster = c
       bestClusterDist = d
     }
   }
-  if (bestCluster !== null) {
-    return { kind: 'cluster', id: bestCluster.id }
-  }
-  return null
+  return bestCluster === null ? null : { kind: 'cluster', id: bestCluster.id }
 }
 
 /** 一次按下-松开序列的记录：按下的目标、当时指针与目标各自的屏幕位置 */
@@ -87,7 +106,7 @@ export interface PressedTarget {
 /**
  * 判定按下-松开是否构成一次点击。
  * 指针位移按 pressed.pointer（按下时的指针位置）算，而不是按目标中心算——
- * 可点半径至少 planetMinPx 像素而阈值只有 dragThresholdPx 像素，
+ * 贴近时可点半径至少 planetMinPx 像素，而阈值只有 dragThresholdPx 像素，
  * 按目标中心算会让偏离中心较远的原地点击全部作废。
  * 指针位移或目标位移超过阈值、没有按下记录、目标已不存在，都返回 null。
  */

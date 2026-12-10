@@ -9,10 +9,18 @@ import { vec3, type Vec3 } from '../core/vec'
 import { assignOrbits, coreRadius, orbitSpeedFor, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
 import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
 import { decayHeat } from '../core/heat'
-import { labelKey, type Obstacle } from '../core/labelLayout'
+import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
-import { orbitDiscRadius, silhouetteRadius, type ClusterScreen, type Pick, type PlanetScreen, type ScreenPoint } from '../core/picking'
+import {
+  orbitDiscRadius,
+  planetMinHitRadius,
+  silhouetteRadius,
+  type ClusterScreen,
+  type Pick,
+  type PlanetScreen,
+  type ScreenPoint
+} from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
 import {
@@ -229,11 +237,14 @@ export class StarScene {
   // 投影结果的落点：project 返回新对象之前先写在这里
   private readonly projected = { x: 0, y: 0, depth: 0, radius: 0 }
   // 标注帧（updateLabels）每帧用的缓冲，每帧清空复用、不在每帧里新分配对象：
-  // 交给图层的帧与障碍圆，投影用的点、结果与视口，以及逐个复用的帧 / 障碍圆对象
+  // 交给图层的帧与障碍（圆 + HUD 面板矩形），投影用的点、结果与视口，以及逐个复用的帧 / 障碍圆对象
   private readonly labelFrames: LabelFrame[] = []
-  private readonly labelObstacles: Obstacle[] = []
+  private readonly labelObstacles: LabelObstacle[] = []
   private readonly labelFramePool: LabelFrame[] = []
   private readonly labelObstaclePool: Obstacle[] = []
+  // 盖在标注上面的 HUD 面板（画布坐标）：setLabelBlocks 拷进 labelBlocks，矩形对象在 labelBlockPool 里逐个复用
+  private readonly labelBlocks: RectObstacle[] = []
+  private readonly labelBlockPool: RectObstacle[] = []
   private readonly labelPoint = new THREE.Vector3()
   private readonly labelScreen = { x: 0, y: 0, depth: 0, radius: 0 }
   private readonly labelViewport = { width: 1, height: 1 }
@@ -582,6 +593,23 @@ export class StarScene {
     this.focusedCategoryId = categoryId
   }
 
+  /**
+   * 记下盖在标注上面的 HUD 面板（画布坐标）：它们是标注的障碍，排标注时要让开。
+   * GalaxyView 在面板显示 / 隐藏 / 移动之后量好交进来；矩形拷进实例字段里复用的对象，入参之后可以随便用。
+   */
+  setLabelBlocks(rects: ReadonlyArray<RectObstacle>): void {
+    for (let i = 0; i < rects.length; i++) {
+      const rect = rects[i]
+      const block = this.labelBlockPool[i] ?? (this.labelBlockPool[i] = { left: 0, top: 0, right: 0, bottom: 0 })
+      block.left = rect.left
+      block.top = rect.top
+      block.right = rect.right
+      block.bottom = rect.bottom
+      this.labelBlocks[i] = block
+    }
+    this.labelBlocks.length = rects.length
+  }
+
   /** 每帧更新对象并渲染；hover 是当前悬停的目标 */
   update(dt: number, hover: Pick): void {
     this.hover = hover
@@ -786,7 +814,15 @@ export class StarScene {
     for (const node of this.shownPlanets()) {
       node.group.getWorldPosition(point)
       const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
-      if (projected) planets.push({ id: node.id, clusterId: node.clusterId, ...projected })
+      // 命中半径的下限跟着所在星团的接近度走：全景下星球的命中圈不会盖住星团核心
+      if (projected) {
+        planets.push({
+          id: node.id,
+          clusterId: node.clusterId,
+          minRadius: planetMinHitRadius(this.clusters.get(node.clusterId)?.proximity ?? 0),
+          ...projected
+        })
+      }
     }
 
     const clusters: ClusterScreen[] = []
@@ -1190,7 +1226,8 @@ export class StarScene {
    * 写的全是实例字段里的缓冲，不在每帧里新分配对象。
    * - 锚点是标注的顶边中点：星团标注在核心可见轮廓的正下方（留 anchorGapPx 的空隙），
    *   星球标注在星球屏幕半径之外的正下方（留 leaderPx 的空隙给引线）。镜头背后的不输出。
-   * - 障碍圆：各星团的核心（可见轮廓半径），以及屏幕半径超过 obstaclePlanetPx 的星球（取它的屏幕半径）。
+   * - 障碍：各星团的核心（可见轮廓半径）、屏幕半径超过 obstaclePlanetPx 的星球（取它的屏幕半径），
+   *   以及 setLabelBlocks 记下的 HUD 面板矩形。
    * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
    * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出。
    * - 优先级：悬停的取 hoverPriority；其余是 折算热度 × heatWeight − 锚点到画面中心的像素距离。
@@ -1263,6 +1300,11 @@ export class StarScene {
       frame.forced = hovered
       frame.highlight = hovered
       frames.push(frame)
+    }
+
+    // 盖在标注上面的 HUD 面板：直接把存着的矩形对象并进来，不新分配
+    for (const block of this.labelBlocks) {
+      obstacles.push(block)
     }
 
     this.labelViewport.width = this.width
