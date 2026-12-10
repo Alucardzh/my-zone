@@ -110,3 +110,48 @@ export function resolveClick(
   }
   return pressed.pick
 }
+
+/**
+ * 球在屏幕上可见轮廓的半径（像素）：镜头离球心 depth（视图深度），球半径 radius（世界单位），
+ * pixelsPerUnitAtDepth 是球心这个深度上每单位世界长度的像素数。
+ * 球面比球心更靠近镜头，所以轮廓比「radius × pixelsPerUnitAtDepth」略大，镜头离得越近差得越多，
+ * 很远时两者趋于相等。depth 不大于 radius（镜头在球里或球面上）时球占满整个视野，返回 Infinity。
+ */
+export function silhouetteRadius(radius: number, depth: number, pixelsPerUnitAtDepth: number): number {
+  if (depth <= radius) return Infinity
+  // 可见轮廓是一个锥面：锥的半角 α 满足 sin α = radius ÷ depth，屏幕半径按 焦距 × tan α 算，
+  // 而焦距 = pixelsPerUnitAtDepth × depth，所以分子上要乘 depth
+  return ((radius * depth) / Math.sqrt(depth * depth - radius * radius)) * pixelsPerUnitAtDepth
+}
+
+/**
+ * 星团在屏幕上的可点半径（像素）：采样点的最大屏幕距离先封顶到 capPx，再保证不小于核心可见轮廓的半径 coreSilhouettePx。
+ * 镜头比聚焦距离更近时核心在屏幕上比封顶值还大，不取较大者的话核心看得见的外圈点不下去。
+ */
+export function orbitDiscRadius(sampleMaxDistance: number, capPx: number, coreSilhouettePx: number): number {
+  return Math.max(coreSilhouettePx, Math.min(sampleMaxDistance, capPx))
+}
+
+/**
+ * 拖星球的落点：离指针 at 不超过 maxDistancePx（等于也算）的星团里离 at 最近的一个，
+ * 屏幕距离并列时取 depth 小者（更靠前）。excludeClusterId 是被拖星球自己所在的星团，跳过；没有候选返回 null。
+ */
+export function pickDropTarget(
+  at: { x: number; y: number },
+  clusters: ClusterScreen[],
+  excludeClusterId: number,
+  maxDistancePx: number = PICKING.dropTargetPx
+): number | null {
+  let best: ClusterScreen | null = null
+  let bestDistance = Infinity
+  for (const cluster of clusters) {
+    if (cluster.id === excludeClusterId) continue
+    const distance = Math.hypot(at.x - cluster.x, at.y - cluster.y)
+    if (distance > maxDistancePx) continue
+    if (best === null || distance < bestDistance || (distance === bestDistance && cluster.depth < best.depth)) {
+      best = cluster
+      bestDistance = distance
+    }
+  }
+  return best?.id ?? null
+}

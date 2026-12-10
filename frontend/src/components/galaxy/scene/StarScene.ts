@@ -9,7 +9,7 @@ import { vec3, type Vec3 } from '../core/vec'
 import { coreRadius } from '../core/clusterOrbits'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
-import type { ClusterScreen, Pick, PlanetScreen, ScreenPoint } from '../core/picking'
+import { orbitDiscRadius, silhouetteRadius, type ClusterScreen, type Pick, type PlanetScreen, type ScreenPoint } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import {
   PLANET_RADIUS,
@@ -579,21 +579,23 @@ export class StarScene {
   /**
    * 编辑模式：把正在拖动的星球挪到指针上（指针以 NDC 给出）——从镜头过指针发一条射线，
    * 与拖拽平面求交，交点换算到它所在星团组的局部坐标（星球组是星团组的子节点）。
-   * 没在拖这颗星球、它已经不在场景里（拖拽途中重建过）、或者射线与平面没有交点时什么都不做。
+   * 返回星球是否被挪到了指针上：没在拖这颗星球、它已经不在场景里（拖拽途中重建过）、
+   * 或者射线与平面没有交点时什么都不做，返回 false。
    */
-  dragPlanetTo(id: number, ndcX: number, ndcY: number): void {
-    if (!this.planetDrag) return
+  dragPlanetTo(id: number, ndcX: number, ndcY: number): boolean {
+    if (!this.planetDrag) return false
     const { node, plane } = this.planetDrag
     // 认节点而不只认 id：重建之后同一个 id 可能对应一颗新的星球
-    if (this.planets.get(id) !== node) return
+    if (this.planets.get(id) !== node) return false
 
     this.syncCamera()
     this.raycaster.setFromCamera(this.ndc.set(ndcX, ndcY), this.camera)
     // 没有交点（射线与平面平行，或者交点在镜头背后）时星球保持原位
     const point = this.raycaster.ray.intersectPlane(plane, this.tmpVector)
     const home = this.clusters.get(node.clusterId)
-    if (!point || !home) return
+    if (!point || !home) return false
     node.group.position.copy(home.group.worldToLocal(point))
+    return true
   }
 
   /** 拖拽落点的高亮：目标星团的核心放大 */
@@ -649,12 +651,13 @@ export class StarScene {
       if (!center) continue
 
       // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算），
-      // 镜头前方的采样点一个都没有时为 0，这时只剩核心自己的屏幕半径。
+      // 镜头前方的采样点一个都没有时为 0，这时只剩核心可见轮廓的半径。
       // 再封顶到「聚焦这个星团时轨道盘在屏幕上的半径」：镜头贴近轨道面时，刚好在镜头前方的采样点
       // 会投影到画面外很远，不封顶的话整屏都算落在轨道盘里。聚焦时镜头正对轨道面，各采样点的视图深度
       // 都等于核心的，封顶恰好等于原来的值，不会削掉正常的轨道盘。
-      // 封顶之后还要保证不小于核心自己的屏幕半径：镜头比聚焦距离更近时核心在屏幕上比封顶值还大，
-      // 只按封顶算的话核心看得见的外圈点不下去；比聚焦距离远时核心的屏幕半径小于封顶值，结果不变
+      // 封顶之后还要保证不小于核心可见轮廓的半径：镜头比聚焦距离更近时核心在屏幕上比封顶值还大，
+      // 只按封顶算的话核心看得见的外圈点不下去；比聚焦距离远时轮廓小于封顶值，结果不变。
+      // 轮廓按球面算，不用「半径 × 球心处的每单位像素数」：球面更靠近镜头，镜头离得越近两者差得越多
       let radius = 0
       for (let i = 0; i < PICKING.orbitSamplePoints; i++) {
         const angle = (i / PICKING.orbitSamplePoints) * Math.PI * 2
@@ -664,9 +667,10 @@ export class StarScene {
         const edge = this.project(point, 0)
         if (edge) radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
       }
-      radius = Math.max(
-        cluster.coreRadius * this.pixelsPerUnit(center.depth),
-        Math.min(radius, cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)))
+      radius = orbitDiscRadius(
+        radius,
+        cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)),
+        silhouetteRadius(cluster.coreRadius, center.depth, this.pixelsPerUnit(center.depth))
       )
       clusters.push({ id: cluster.id, x: center.x, y: center.y, depth: center.depth, radius })
     }
@@ -1000,7 +1004,9 @@ export class StarScene {
 
   /** 视图深度为 depth 的地方，单位世界长度在屏幕上的像素数（CSS 像素）；投影与轨道盘半径的封顶共用 */
   private pixelsPerUnit(depth: number): number {
-    const { fovV } = this.lens()
+    // 直接按 camera.fov 算，不走 lens()：那条路每次多算一个这里用不到的 fovH、还要分配一个对象，
+    // 而 screenPoints() 每次要调「星球数 + 采样点数 × 星团数」遍
+    const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     return this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))
   }
 }
