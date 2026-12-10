@@ -971,31 +971,46 @@ git commit -m "星图阶段1：时间膨胀、环展开与悬停锁定"
 
 **Files:**
 - Create: `scene/LabelLayer.ts`
-- Modify: `scene/StarScene.ts`、`scene/assets.ts`（删除 `createLabelSprite`）、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `scene/StarScene.ts`、`scene/assets.ts`（删除 `createLabelSprite` 及随之不再使用的常量）、`frontend/src/components/galaxy/settings.ts`（`LABELS` 增补）、`frontend/src/components/galaxy/GalaxyView.vue`
 
 **Interfaces:**
-- Consumes: Task 7 的 `placeLabels`、`Obstacle`、`LABELS`。
+- Consumes: Task 7 的 `placeLabels`（在 `core/labelLayout.ts`）、`Obstacle`、`LABELS`；`core/picking.ts` 的 `silhouetteRadius`；`core/heat.ts` 的 `decayHeat`；`core/dilation.ts` 的 `iconOpacityFor`。
 - Produces（`scene/LabelLayer.ts`）：
   - `interface LabelItem { key: string; kind: 'cluster' | 'planet'; text: string; detail?: string; accent?: string }`（`key` 形如 `cluster:3`、`planet:12`；`detail` 是星团的星球数）
-  - `interface LabelFrame { key: string; x: number; y: number; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`
-  - `class LabelLayer`：`constructor(container: HTMLElement)`；`onHover: ((key: string | null) => void) | null`；`onClick: ((key: string) => void) | null`；`sync(items: LabelItem[])`（集合变化时增删节点）；`update(frames: LabelFrame[], obstacles: Obstacle[], viewport: { width: number; height: number }, dt: number)`；`dispose()`
-  - 每个节点带 `data-label="<key>"`；容器 `pointer-events: none`，节点 `pointer-events: auto`；不透明度向目标值按 `fadeRate` 过渡，为 0 时 `visibility: hidden`；位置用 `transform: translate3d`。文字单行，`max-width: LABELS.maxWidthPx`，超出显示省略号。
-- `StarScene` 新增：`labelItems(): LabelItem[]`（`setData` 之后有效）；`clusterSummary(categoryId: number): { name: string; planetCount: number; statusCounts: Array<{ status: ConnectionStatus; count: number }> } | null`；`update` 内部每帧计算标注帧（星球标注只在 `proximity > planetCandidateProximity` 时成为候选）并驱动图层。优先级：星团标注——悬停的 1000，否则取折算热度；星球标注——悬停的 1000，否则取折算热度。悬停的标注 `forced = true`；聚焦中的星团不再输出星团标注帧（由下面的标牌代替）。障碍圆：各星团核心的投影、屏幕半径大于 14 像素的星球。
+  - `interface LabelFrame { key: string; x: number; y: number; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`——`(x, y)` 是标注**顶边中点**的锚点（画布坐标，CSS 像素）
+  - `class LabelLayer`：`constructor(container: HTMLElement)`；`onHover: ((key: string | null) => void) | null`；`onPointerDown: ((event: PointerEvent, key: string) => void) | null`；`sync(items: LabelItem[])`（集合或文字变化时增删、改写节点，并重新量尺寸）；`update(frames: LabelFrame[], obstacles: Obstacle[], viewport: { width: number; height: number }, dt: number)`；`dispose()`
+  - 每个节点带 `data-label="<key>"` 与 `data-highlight="true|false"`；容器 `pointer-events: none`，节点 `pointer-events: auto`、`touch-action: none`、`cursor: pointer`。节点位置用 `transform: translate3d(x − 宽/2, y, 0)`；不透明度按 `LABELS.fadeRate`（每秒）线性逼近目标值，为 0 时 `visibility: hidden`；`forced` 的节点 `z-index: 2`。`frames` 里没有的 key 目标不透明度为 0。节点尺寸在 `sync` 之后读一次 `offsetWidth / offsetHeight` 缓存起来，每帧只写 `transform`、`opacity`，不读布局。
+  - 文字单行，节点 `max-width: LABELS.maxWidthPx`（`box-sizing: border-box`），超出显示省略号：星球标注的节点自身是截断盒；星团标注里只有名称的 `<span>` 截断，圆点和星球数始终可见。
+- `StarScene` 新增：
+  - `attachLabels(container: HTMLElement): LabelLayer`（创建图层，之后从只读属性 `labels` 取；`dispose()` 时一并释放）。
+  - `labelItems(): LabelItem[]`（`setData` 之后有效）：显示着的星团各一条 `cluster:<id>`（`text` 名称、`detail` 星球数、`accent` 主色），它们里面的星球各一条 `planet:<id>`。
+  - `clusterSummary(categoryId: number): { name: string; planetCount: number; statusCounts: Array<{ status: ConnectionStatus; count: number }> } | null`（星团不在场景里或被隐藏时为 `null`）。
+  - `setFocus(categoryId: number | null)`：GalaxyView 在重建之后、聚焦状态变化时调用。
+  - `update` 内部每帧（挂了图层时）算标注帧并驱动图层，全部复用缓冲、不新分配对象：
+    - 锚点：星团标注在核心正下方——`(核心.x, 核心.y + corePx + LABELS.anchorGapPx)`，`corePx = silhouetteRadius(核心基准半径, 核心的视图深度, 该深度上每单位长度的像素数)`；星球标注在星球正下方——`(星球.x, 星球.y + 星球屏幕半径 + LABELS.leaderPx)`，星球屏幕半径与 `screenPoints()` 同一算法。镜头背后的对象不输出。
+    - 障碍圆：各星团核心（半径 `corePx`）、屏幕半径大于 `LABELS.obstaclePlanetPx` 的星球（半径取它的屏幕半径）。
+    - 星团标注帧：`baseOpacity: 1`；**聚焦中（`setFocus` 的值非 `null`）不输出任何星团标注帧，悬停着的除外**——聚焦星团的名字由标牌显示，其余的淡出。不聚焦时全部参与排布。
+    - 星球标注帧：只在所在星团 `proximity > LABELS.planetCandidateProximity`、且没有被搜索淡化（`dimTarget === 1`）时输出；`baseOpacity: iconOpacityFor(proximity)`。
+    - 优先级：悬停的取 `LABELS.hoverPriority`；否则 `折算热度 × LABELS.heatWeight − 到画面中心的像素距离`（星团的折算热度是各星球之和，星球取自己的，都在 `setData` 时按 `now` 算好存在节点上）。悬停的标注 `forced = highlight = true`。
 - `GalaxyView.vue`：
-  - 画布上方加一个 `<div ref="labelHost">`（`absolute inset-0 z-10 pointer-events-none`）交给 `LabelLayer`；标注的悬停等同悬停对应目标，点击等同单击对应目标。
-  - 聚焦标牌：`uiStore.focusedCategoryId` 非空时，在页眉下方左侧（`left-5 top-20`，不要压住居中的编辑模式提示条）显示一块标牌——星团主色的圆点、名称、星球数、各状态的数量（只列非零的，状态名称沿用现有的 `STATUS_TEXT`）。数据取自 `clusterSummary`，状态变化时跟着变。回到全景后消失。
-- 样式：Inter；星团标注 12–13px、星球标注 11–12px；字间距 0.08em；浅色文字加深色投影，保证压在亮的东西上也能读；星球标注在星球正下方，带一小段引线；高亮用 `var(--primary-400)`。
+  - 画布后面加 `<div ref="labelHostRef" class="pointer-events-none absolute inset-0 z-10">`，挂载时交给 `scene.attachLabels(...)`；`rebuild()` 末尾 `scene.labels.sync(scene.labelItems())`，并调 `scene.setFocus(uiStore.focusedCategoryId)`（聚焦状态的监听里也调）。
+  - **标注等同它的目标**：
+    - 悬停：`onHover(key)` → 没有指针按着时 `setHover(key 对应的目标或 null)`（提示、光标、悬停锁定都与直接悬停目标一致）。
+    - 按下：`onPointerDown(event, key)` → 走与画布同一个按下处理，只是「按下时点中的目标」换成标注的目标（`pressed` 记它的 `pick` 与它当前的屏幕位置；编辑模式下按住星球标注同样进入拖星球）。于是不移动就松开 = 单击（星球：打开网站 / 编辑对话框；星团：聚焦），移动越过阈值 = 环绕 / 平移 / 拖星球，右键 = 该目标的菜单，全部沿用现有判定。图层自己不挂 `click`；节点的 `contextmenu` 只拦掉浏览器自己的菜单。
+  - 聚焦标牌：`uiStore.focusedCategoryId` 非空且 `clusterSummary` 有值时，在页眉下方左侧显示（`left-5 top-20 z-10`，最宽 `max-w-xs`；**编辑模式下提示条是居中的，标牌下移一行（`top-32`）**，任何宽度下两者都不重叠）——星团主色的圆点、名称、「N 颗星球」、各状态的数量（只列非零的，圆点颜色与文字沿用现有的 `STATUS_DOT`、`STATUS_TEXT`）。数据用 `computed`，依赖 `statusKey`、`structureKey` 与 `focusedCategoryId`，状态变化时跟着变；回到全景后消失。
+- 样式：字体继承页面的 Inter 字体栈；字号 `LABELS.clusterFontPx`（12）、`LABELS.planetFontPx`（11）；字间距 `LABELS.letterSpacing`（0.08em）；浅色文字加深色投影（`text-shadow`），保证压在亮的东西上也能读；星球标注在星球正下方，带一小段引线（节点上方 1 像素宽的竖线，画在 `leaderPx` 的空隙里）；高亮（`data-highlight="true"`）时文字用 `var(--primary-400)`。标注节点用 Tailwind 类，动态值用内联样式。
+- `settings.ts` 的 `LABELS` 增补：`anchorGapPx: 6`、`leaderPx: 10`、`obstaclePlanetPx: 14`、`clusterFontPx: 12`、`planetFontPx: 11`、`letterSpacing: '0.08em'`、`hoverPriority: 1000`、`heatWeight: 1e6`（各带一行注释，写明单位）。
 
-- [ ] **Step 1: 实现 `LabelLayer`、`StarScene` 的标注帧输出、`GalaxyView.vue` 的挂载与事件转发**，删掉旧的贴图星团名。
+- [ ] **Step 1: 实现** `LabelLayer`；`StarScene` 的标注帧输出与 `attachLabels` / `labelItems` / `clusterSummary` / `setFocus`；`GalaxyView.vue` 的挂载、事件转发与聚焦标牌。删掉旧的贴图星团名。
 - [ ] **Step 2: 通过** — `npm test`、`npm run type-check`、`npm run build`。
 - [ ] **Step 3: 浏览器检查**（`/dev/starmap`）
-  - 全景：`[data-label^="cluster:"]` 共 20 个，可见的不透明度 > 0.5；在控制台比较所有可见标注的 `getBoundingClientRect()`，两两不相交。
-  - 悬停一个星团：它的标注可见、带高亮样式、在最上层。
-  - 聚焦一个星团并等稳定：该星团的星球标注逐个出现，同时页眉下方左侧出现标牌，名称和星球数正确、不与编辑模式提示条重叠；回到全景后标牌消失。`?mock=small` 里那颗星球的名字在星球正下方（标注中心与 `debugState().planets[0].screen` 的 x 相差 < 2 像素）。
-  - **长名称**（Review Focus 5）：包含「仅用于开发预览的超长星球名称」的标注是单行、带省略号（`scrollWidth > clientWidth`），宽度不超过 220 像素。
-  - 点击一个星球标注：打开对应网站；点击一个星团标注：聚焦该星团。
-  - **改窗口大小**（Review Focus 4）：把视口从 1280×800 改到 800×1000 再改回，标注仍贴着各自的星球（偏差 < 2 像素），没有被裁掉或重叠到不可读。
-  - `?mock=empty`：没有任何标注节点，无异常。
+  - 全景（1280×800）：`[data-label^="cluster:"]` 共 20 个节点；不透明度 > 0.5 的大约 9–13 个（离线估算 11 个：设计创意、影音娱乐、学习教育、社交社区、新闻资讯、前端框架、阅读写作、电子商务、旅行出行、安全隐私、其他收藏——文字宽度是估的，以实际量到的为准），可见的两两不相交（在控制台比较它们的 `getBoundingClientRect()`）。镜头不动时这份名单不变。
+  - 悬停一个星团（指针放在它的核心上）：它的标注可见、`data-highlight="true"`、名称颜色是 `rgb(99, 183, 116)`、在最上层（`elementFromPoint` 落在它上面）；指针从核心移到它的标注上，`debugState().hover` 仍是这个星团；在标注上按下并拖动 40 像素：镜头环绕、不聚焦。
+  - 聚焦 开发工具 并等稳定：它的星球标注逐个淡入（离线估算 20 个里放得下 9 个左右），悬停其中一颗星球时它的标注一定出现、在最上层；聚焦期间没有其它星团的标注（不透明度趋近 0）。同时页眉下方左侧出现标牌「● 开发工具 / 20 颗星球 / 各状态数量」，与编辑模式提示条不重叠（进编辑模式后标牌下移一行）；回到全景后标牌消失。`?mock=small` 里那颗星球的名字在星球正下方：标注中心的 x 与 `debugState().planets[0].screen.x` 相差 < 2 像素，标注顶边 = 星球 y + 屏幕半径 + 10（误差 < 2 像素）。
+  - **长名称**（Review Focus 5）：聚焦 开发工具 后，`[data-label="planet:20"]`（「仅用于开发预览的超长星球名称…」）是单行、带省略号（`scrollWidth > clientWidth`），宽度不超过 220 像素；没显示出来就按 `debugState()` 里它的屏幕位置把指针移过去，让它强制显示后再量。
+  - 点击一个星球标注：打开对应网站；点击一个星团标注：聚焦该星团；编辑模式下点击星球标注：打开编辑对话框；右键点星球标注：弹出该星球的菜单。
+  - **改窗口大小**（Review Focus 4）：把视口从 1280×800 改到 800×1000 再改回，星球标注仍贴着各自的星球（中心 x、顶边 y 的偏差都 < 2 像素），没有被裁掉或重叠到不可读；竖屏全景下可见的星团标注仍有 9–13 个左右。
+  - `?mock=empty`：没有任何标注节点，没有标牌，无异常。
 
 - [ ] **Step 4: Commit**
 
