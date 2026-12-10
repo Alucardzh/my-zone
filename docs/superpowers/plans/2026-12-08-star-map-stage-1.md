@@ -949,7 +949,7 @@ git commit -m "星图阶段1：屏幕空间拾取、点星团聚焦、编辑模�
 
 - [ ] **Step 1: 写失败的测试**（追加到 `dilation.test.ts`）：`proximityForView(50, 10, 1.6)` 等于 `proximity(50, 10)`；`proximityForView(74.6, 10, 0.462)` > 0.99（竖屏聚焦距离 7.46 倍半径）；`proximityForView(350, 10, 0.462)` 为 0（竖屏全景距离）；`aspect` 为 2 时结果与 `aspect` 为 1 相同。确认失败后实现 `proximityForView`。
 - [ ] **Step 2: 实现轨道按名次分配、每帧的时间膨胀、环展开、悬停锁定**，扩展 `debugState`。
-- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`。
+- [ ] **Step 3: 通过** — `npm test`、`npm run type-check`、`npm run build`。
 - [ ] **Step 4: 浏览器检查**（`/dev/starmap`）
   - 全景时每个星团的 `proximity` 都 ≤ 0.3、`timeScale` ≥ 0.7；聚焦任意一个星团并等稳定后，它的 `proximity` > 0.99、`timeScale` ≤ 0.06。
   - 把视口改成 600 × 1000 再聚焦一个星团：它的 `proximity` 仍 > 0.99、`timeScale` ≤ 0.06（竖屏折算）。
@@ -958,7 +958,7 @@ git commit -m "星图阶段1：屏幕空间拾取、点星团聚焦、编辑模�
   - 聚焦后最内环星球的 `orbitRadius` 约 3.7；全景时约 2.775。
   - 同一星团里 `heat` 折算后最高的星球在最内环（取 `debugState().planets` 按 `clusterId` 分组，与 mock 数据的热度对照）。
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 5: Commit**
 
 ```bash
 git add frontend/src/components/galaxy
