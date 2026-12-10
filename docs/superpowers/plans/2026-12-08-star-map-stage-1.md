@@ -971,15 +971,16 @@ git commit -m "星图阶段1：时间膨胀、环展开与悬停锁定"
 
 **Files:**
 - Create: `scene/LabelLayer.ts`
-- Modify: `scene/StarScene.ts`、`scene/assets.ts`（删除 `createLabelSprite` 及随之不再使用的常量）、`frontend/src/components/galaxy/settings.ts`（`LABELS` 增补）、`frontend/src/components/galaxy/GalaxyView.vue`
+- Modify: `scene/StarScene.ts`、`scene/assets.ts`（删除 `createLabelSprite` 及随之不再使用的常量）、`frontend/src/components/galaxy/settings.ts`（`LABELS` 增补）、`frontend/src/components/galaxy/GalaxyView.vue`、`core/labelLayout.ts` 与 `core/__tests__/labelLayout.test.ts`（`labelKey`、`parseLabelKey` 及其单测）
 
 **Interfaces:**
 - Consumes: Task 7 的 `placeLabels`（在 `core/labelLayout.ts`）、`Obstacle`、`LABELS`；`core/picking.ts` 的 `silhouetteRadius`；`core/heat.ts` 的 `decayHeat`；`core/dilation.ts` 的 `iconOpacityFor`。
+- Produces（`core/labelLayout.ts` 增补，先写单测）：`labelKey(kind: 'cluster' | 'planet', id: number): string`（→ `cluster:3` / `planet:12`）；`parseLabelKey(key: string): Pick | null`（格式不对——段数不是 2、`kind` 不是这两个、`id` 不是正整数——返回 `null`）。
 - Produces（`scene/LabelLayer.ts`）：
   - `interface LabelItem { key: string; kind: 'cluster' | 'planet'; text: string; detail?: string; accent?: string }`（`key` 形如 `cluster:3`、`planet:12`；`detail` 是星团的星球数）
   - `interface LabelFrame { key: string; x: number; y: number; priority: number; baseOpacity: number; forced: boolean; highlight: boolean }`——`(x, y)` 是标注**顶边中点**的锚点（画布坐标，CSS 像素）
   - `class LabelLayer`：`constructor(container: HTMLElement)`；`onHover: ((key: string | null) => void) | null`；`onPointerDown: ((event: PointerEvent, key: string) => void) | null`；`sync(items: LabelItem[])`（集合或文字变化时增删、改写节点，并重新量尺寸）；`update(frames: LabelFrame[], obstacles: Obstacle[], viewport: { width: number; height: number }, dt: number)`；`dispose()`
-  - 每个节点带 `data-label="<key>"` 与 `data-highlight="true|false"`；容器 `pointer-events: none`，节点 `pointer-events: auto`、`touch-action: none`、`cursor: pointer`。节点位置用 `transform: translate3d(x − 宽/2, y, 0)`；不透明度按 `LABELS.fadeRate`（每秒）线性逼近目标值，为 0 时 `visibility: hidden`；`forced` 的节点 `z-index: 2`。`frames` 里没有的 key 目标不透明度为 0。节点尺寸在 `sync` 之后读一次 `offsetWidth / offsetHeight` 缓存起来，每帧只写 `transform`、`opacity`，不读布局。
+  - 每个节点带 `data-label="<key>"` 与 `data-highlight="true|false"`；容器 `pointer-events: none`，节点 `pointer-events: auto`、`touch-action: none`、`cursor: pointer`。节点位置用 `transform: translate3d(x, y, 0) translateX(-50%)`（居中交给 CSS，不用缓存的宽度去减：字体加载前后宽度会变）；不透明度按 `LABELS.fadeRate`（每秒）线性逼近目标值，为 0 时 `visibility: hidden`；`forced` 的节点 `z-index: 2`。`frames` 里没有的 key 目标不透明度为 0。节点尺寸在 `sync` 之后读一次 `offsetWidth / offsetHeight` 缓存起来（避让时的矩形用它），字体加载完成后（`document.fonts.ready`，图层已释放则跳过）再量一次；每帧只写 `transform`、`opacity`，不读布局。
   - 文字单行，节点 `max-width: LABELS.maxWidthPx`（`box-sizing: border-box`），超出显示省略号：星球标注的节点自身是截断盒；星团标注里只有名称的 `<span>` 截断，圆点和星球数始终可见。
 - `StarScene` 新增：
   - `attachLabels(container: HTMLElement): LabelLayer`（创建图层，之后从只读属性 `labels` 取；`dispose()` 时一并释放）。
@@ -994,6 +995,7 @@ git commit -m "星图阶段1：时间膨胀、环展开与悬停锁定"
     - 优先级：悬停的取 `LABELS.hoverPriority`；否则 `折算热度 × LABELS.heatWeight − 到画面中心的像素距离`（星团的折算热度是各星球之和，星球取自己的，都在 `setData` 时按 `now` 算好存在节点上）。悬停的标注 `forced = highlight = true`。
 - `GalaxyView.vue`：
   - 画布后面加 `<div ref="labelHostRef" class="pointer-events-none absolute inset-0 z-10">`，挂载时交给 `scene.attachLabels(...)`；`rebuild()` 末尾 `scene.labels.sync(scene.labelItems())`，并调 `scene.setFocus(uiStore.focusedCategoryId)`（聚焦状态的监听里也调）。
+  - **网站改名后标注要换名字**：`structureKey` 里网站那一段加上名字（现在改名不触发重建，场景里存的还是旧名字，有了标注就会直接显示出来）；分类名本来就在 key 里。
   - **标注等同它的目标**：
     - 悬停：`onHover(key)` → 没有指针按着时 `setHover(key 对应的目标或 null)`（提示、光标、悬停锁定都与直接悬停目标一致）。
     - 按下：`onPointerDown(event, key)` → 走与画布同一个按下处理，只是「按下时点中的目标」换成标注的目标（`pressed` 记它的 `pick` 与它当前的屏幕位置；编辑模式下按住星球标注同样进入拖星球）。于是不移动就松开 = 单击（星球：打开网站 / 编辑对话框；星团：聚焦），移动越过阈值 = 环绕 / 平移 / 拖星球，右键 = 该目标的菜单，全部沿用现有判定。图层自己不挂 `click`；节点的 `contextmenu` 只拦掉浏览器自己的菜单。
@@ -1009,6 +1011,7 @@ git commit -m "星图阶段1：时间膨胀、环展开与悬停锁定"
   - 聚焦 开发工具 并等稳定：它的星球标注逐个淡入（离线估算 20 个里放得下 9 个左右），悬停其中一颗星球时它的标注一定出现、在最上层；聚焦期间没有其它星团的标注（不透明度趋近 0）。同时页眉下方左侧出现标牌「● 开发工具 / 20 颗星球 / 各状态数量」，与编辑模式提示条不重叠（进编辑模式后标牌下移一行）；回到全景后标牌消失。`?mock=small` 里那颗星球的名字在星球正下方：标注中心的 x 与 `debugState().planets[0].screen.x` 相差 < 2 像素，标注顶边 = 星球 y + 屏幕半径 + 10（误差 < 2 像素）。
   - **长名称**（Review Focus 5）：聚焦 开发工具 后，`[data-label="planet:20"]`（「仅用于开发预览的超长星球名称…」）是单行、带省略号（`scrollWidth > clientWidth`），宽度不超过 220 像素；没显示出来就按 `debugState()` 里它的屏幕位置把指针移过去，让它强制显示后再量。
   - 点击一个星球标注：打开对应网站；点击一个星团标注：聚焦该星团；编辑模式下点击星球标注：打开编辑对话框；右键点星球标注：弹出该星球的菜单。
+  - **改名**：在控制台直接把 store 里某个网站的名字改掉（预览页没有后端，走不了编辑对话框）：它的标注换成新名字，别的标注位置不变。
   - **改窗口大小**（Review Focus 4）：把视口从 1280×800 改到 800×1000 再改回，星球标注仍贴着各自的星球（中心 x、顶边 y 的偏差都 < 2 像素），没有被裁掉或重叠到不可读；竖屏全景下可见的星团标注仍有 9–13 个左右。
   - `?mock=empty`：没有任何标注节点，没有标牌，无异常。
 
