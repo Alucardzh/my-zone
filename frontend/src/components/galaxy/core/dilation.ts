@@ -55,3 +55,12 @@ export function orbitLineOpacityFor(p: number): number {
 export function iconOpacityFor(p: number): number {
   return DILATION.iconFar + (DILATION.iconNear - DILATION.iconFar) * p
 }
+
+/**
+ * 指数平滑推进一步：current 向 target 逼近，tauSeconds 是时间常数（秒）。
+ * 每帧调一次的话逼近快慢与帧率无关；dt ≤ 0 或不是有限数时原样返回 current
+ */
+export function smoothToward(current: number, target: number, dt: number, tauSeconds: number): number {
+  if (!(dt > 0)) return current
+  return current + (target - current) * (1 - Math.exp(-dt / tauSeconds))
+}

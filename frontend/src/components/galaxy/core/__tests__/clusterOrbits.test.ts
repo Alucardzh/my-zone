@@ -3,6 +3,7 @@ import {
   rankPlanets,
   ringCapacity,
   packRings,
+  orbitSpeedFor,
   assignOrbits,
   ringRadius,
   clusterRadius,
@@ -75,5 +76,16 @@ describe('半径公式', () => {
     expect(coreRadius(0)).toBeCloseTo(1.4)
     expect(coreRadius(2)).toBeCloseTo(1.6)
     expect(coreRadius(20)).toBeCloseTo(2.2)
+  })
+})
+
+describe('orbitSpeedFor', () => {
+  it('最内环 0.32 弧度/秒，逐环递减', () => {
+    expect(orbitSpeedFor(0)).toBeCloseTo(0.32, 10)
+    expect(orbitSpeedFor(2)).toBeCloseTo(0.32 / 1.8, 10)
+  })
+  it('奇数环反转', () => {
+    expect(orbitSpeedFor(1)).toBeCloseTo(-(0.32 / 1.4), 10)
+    expect(orbitSpeedFor(3)).toBeCloseTo(-(0.32 / 2.2), 10)
   })
 })

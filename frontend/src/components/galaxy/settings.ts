@@ -75,6 +75,13 @@ export const DILATION = {
   hoverLockSeconds: 0.15, // 悬停星球时，速度倍率指数平滑降到 0 的时间常数（秒）
 }
 
+// 星球公转常量：基础角速度、逐环递减与浮动频率（orbitBaseSpeed / bobFrequency 单位弧度/秒，orbitRingSlowdown 无单位）
+export const ORBIT = {
+  orbitBaseSpeed: 0.32, // 最内环（0 号环）的公转角速度（弧度/秒）；越靠外的环按 orbitRingSlowdown 递减
+  orbitRingSlowdown: 0.4, // 每往外一环，分母加上这个数：第 n 环的速度 = orbitBaseSpeed ÷ (1 + n × 该值)
+  bobFrequency: 1.3, // 星球上下浮动的角频率（弧度/秒）
+}
+
 // 屏幕拾取常量：可点半径与点击/拖拽判定（单位：像素；planetScale 与 orbitSamplePoints 无单位）
 export const PICKING = {
   planetMinPx: 16, // 星球最小可点半径（像素，太小也能点中）

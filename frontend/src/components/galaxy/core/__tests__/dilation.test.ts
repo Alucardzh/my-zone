@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { proximity, proximityForView, timeScaleFor, spreadFor, orbitLineOpacityFor, iconOpacityFor } from '../dilation'
+import { proximity, proximityForView, timeScaleFor, spreadFor, orbitLineOpacityFor, iconOpacityFor, smoothToward } from '../dilation'
 
 describe('proximity', () => {
   it('镜头在 3 倍星团半径以内接近度为 1，12 倍以外为 0', () => {
@@ -44,4 +44,20 @@ describe('各系数', () => {
     expect(iconOpacityFor(0)).toBeCloseTo(0.5)
     expect(iconOpacityFor(1)).toBe(1)
   })
+})
+
+describe('smoothToward', () => {
+  it('dt 为 0、负数或 NaN 时保持原值', () => {
+    expect(smoothToward(0.2, 1, 0, 0.15)).toBe(0.2)
+    expect(smoothToward(0.2, 1, -1, 0.15)).toBe(0.2)
+    expect(smoothToward(0.2, 1, NaN, 0.15)).toBe(0.2)
+  })
+  it('推进一个时间常数后走过约 63.2%', () => {
+    expect(smoothToward(1, 0, 0.15, 0.15)).toBeCloseTo(1 / Math.E, 10)
+  })
+  it('dt 很大时逼近目标且不越界', () => {
+    expect(smoothToward(1, 0, 1000, 0.15)).toBeCloseTo(0, 9)
+    expect(smoothToward(1, 0, 1000, 0.15)).toBeGreaterThanOrEqual(0)
+  })
+  it('已经在目标上时保持不变', () => expect(smoothToward(1, 1, 0.016, 0.15)).toBe(1))
 })

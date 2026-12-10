@@ -2,7 +2,7 @@
 // 热度越高的星球排得越靠前，分到越靠内（越近核心）的环。
 // 本目录模块保持纯净：不依赖 three.js / Vue，不访问 DOM。
 
-import { LAYOUT } from '../settings'
+import { LAYOUT, ORBIT } from '../settings'
 import { decayHeat } from './heat'
 
 // 环间相位偏移（弧度）：相邻两环的起始角度错开这么多，
@@ -95,6 +95,15 @@ export function assignOrbits(ids: number[]): OrbitSlot[] {
     }
   }
   return slots
+}
+
+/**
+ * 某一环的公转角速度（弧度/秒，带方向）：偶数环正转、奇数环反转，越靠外转得越慢——
+ * 第 n 环 = ORBIT.orbitBaseSpeed ÷ (1 + n × ORBIT.orbitRingSlowdown)，奇数环再乘 −1
+ */
+export function orbitSpeedFor(ring: number): number {
+  const direction = ring % 2 === 0 ? 1 : -1
+  return (ORBIT.orbitBaseSpeed / (1 + ring * ORBIT.orbitRingSlowdown)) * direction
 }
 
 /** 某一环的轨道半径；spread 缩放整个星团的展开程度 */

@@ -3,11 +3,11 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, DILATION, LAYOUT, PICKING, RENDER } from '../settings'
+import { CAMERA, DILATION, LAYOUT, ORBIT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
 import { vec3, type Vec3 } from '../core/vec'
-import { assignOrbits, coreRadius, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
-import { iconOpacityFor, orbitLineOpacityFor, proximityForView, spreadFor, timeScaleFor } from '../core/dilation'
+import { assignOrbits, coreRadius, orbitSpeedFor, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
+import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, sphericalFromDirection } from '../core/spherical'
 import { orbitDiscRadius, silhouetteRadius, type ClusterScreen, type Pick, type PlanetScreen, type ScreenPoint } from '../core/picking'
@@ -138,6 +138,8 @@ interface PlanetNode {
   orbitSpeed: number
   // 悬停锁定的速度倍率：1 = 跟着所在星团的流速，0 = 停住；每帧向目标平滑逼近
   hoverScale: number
+  // 浮动用的局部时钟（秒），跟着所在星团的时间流速与自己的悬停锁定推进
+  bobTime: number
   status: ConnectionStatus
   dim: number
   dimTarget: number
@@ -415,9 +417,7 @@ export class StarScene {
         const site = siteById.get(slot.id)
         // 一定找得到：轨道槽位就是按这些星球分的
         if (!site) continue
-        // 偶数环正转、奇数环反转，越靠外转得越慢
-        const direction = slot.ring % 2 === 0 ? 1 : -1
-        const orbitSpeed = (0.32 / (1 + slot.ring * 0.4)) * direction
+        const orbitSpeed = orbitSpeedFor(slot.ring)
         this.createPlanet(site, group, category.id, slot, orbitSpeed)
       }
 
@@ -514,11 +514,10 @@ export class StarScene {
       for (const orbit of cluster.orbits) {
         orbit.line.scale.set(cluster.spread, 1, cluster.spread)
         orbit.material.opacity = orbitOpacity
+        // 远离时轨道线的不透明度是 0，看不见的线不画
+        orbit.line.visible = orbitOpacity > 0
       }
     }
-
-    // 悬停锁定的平滑系数：由这一帧的时长算，帧率不同时逼近的快慢一致
-    const lockRate = dt > 0 ? 1 - Math.exp(-dt / DILATION.hoverLockSeconds) : 0
 
     // 星球
     for (const node of this.planets.values()) {
@@ -529,12 +528,14 @@ export class StarScene {
 
       // 悬停锁定：正被悬停的星球平滑降到停住，指针移开后平滑回到所在星团的流速
       const locked = this.hover?.kind === 'planet' && this.hover.id === node.id
-      node.hoverScale += ((locked ? 0 : 1) - node.hoverScale) * lockRate
+      node.hoverScale = smoothToward(node.hoverScale, locked ? 0 : 1, dt, DILATION.hoverLockSeconds)
 
       // 轨道运动（拖拽中的星球暂停）：角度跟着星团的时间流速与悬停锁定推进，半径跟着展开程度缩放
       if (!node.dragging) {
         node.orbitAngle += node.orbitSpeed * cluster.timeScale * node.hoverScale * dt
-        const bob = visual.bob * Math.sin(time * 1.3 + node.phase)
+        // 浮动跟着同一套时间流速走：时间膨胀让它变慢，被悬停锁住的星球完全静止
+        node.bobTime += dt * cluster.timeScale * node.hoverScale
+        const bob = visual.bob * Math.sin(node.bobTime * ORBIT.bobFrequency + node.phase)
         const radius = ringRadius(node.ring, cluster.spread)
         node.group.position.set(Math.cos(node.orbitAngle) * radius, bob, Math.sin(node.orbitAngle) * radius)
       }
@@ -998,6 +999,7 @@ export class StarScene {
       orbitAngle: slot.angle,
       orbitSpeed,
       hoverScale: 1,
+      bobTime: 0,
       status,
       dim: 1,
       dimTarget: 1,
