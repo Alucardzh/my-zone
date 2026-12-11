@@ -6,6 +6,7 @@
 import * as THREE from 'three'
 import { RENDER } from '../settings'
 import { particleBrightness, particlePhase, particleProgress, particleSpeed } from '../core/routeParticles'
+import { createDotTexture } from './assets'
 
 /** 一条要画微粒的航线 */
 export interface RouteParticleRoute {
@@ -29,8 +30,8 @@ interface Buffers {
   routes: Array<{ to: THREE.Vector3; speed: number; phases: number[] }>
 }
 
-/** 按航线建缓冲区：每颗微粒的颜色与相位在这里定下，位置先都放在原点 */
-function buildRoutes(routes: readonly RouteParticleRoute[]): Buffers {
+/** 按航线建缓冲区：每颗微粒的颜色与相位在这里定下，位置先都放在原点；材质用 dotTexture 把点画成圆形的软点 */
+function buildRoutes(routes: readonly RouteParticleRoute[], dotTexture: THREE.Texture): Buffers {
   const perRoute = RENDER.routeParticlesPerRoute
   const count = routes.length * perRoute
   const positions = new Float32Array(count * 3)
@@ -54,15 +55,18 @@ function buildRoutes(routes: readonly RouteParticleRoute[]): Buffers {
   const positionAttribute = new THREE.BufferAttribute(positions, 3)
   geometry.setAttribute('position', positionAttribute)
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  // 点大小是画布像素，不随距离变化；叠加混合、不写深度。微粒的两端分别在主星和星团核心的球体里，
-  // 被深度测试挡住，所以到头折回时看不到它跳
+  // 点大小是画布像素，不随距离变化；贴图把方块画成圆形的软点（边缘靠不透明度渐隐，所以要 transparent）；
+  // 叠加混合、不写深度。微粒的两端分别在主星和星团核心的球体里，被深度测试挡住，所以到头折回时看不到它跳。
+  // 不吃雾：微粒是发光体，雾会在全景距离上吃掉一半亮度，冷色主色的最热微粒就过不了辉光门槛（与主星、星团核心一致）
   const material = new THREE.PointsMaterial({
+    map: dotTexture,
     size: RENDER.routeParticleSizePx,
     sizeAttenuation: false,
     vertexColors: true,
     transparent: true,
     blending: THREE.AdditiveBlending,
-    depthWrite: false
+    depthWrite: false,
+    fog: false
   })
   return { geometry, material, positions, positionAttribute, routes: prepared }
 }
@@ -71,7 +75,10 @@ export class RouteParticles {
   /** 挂在场景上的那一个 Points：位置每帧由 update 改写 */
   readonly points: THREE.Points
 
-  private buffers = buildRoutes([])
+  // 圆点贴图：构造时建一次，setRoutes 重建材质时沿用，dispose 时释放
+  private readonly dotTexture = createDotTexture()
+
+  private buffers = buildRoutes([], this.dotTexture)
 
   constructor() {
     this.points = new THREE.Points(this.buffers.geometry, this.buffers.material)
@@ -83,7 +90,7 @@ export class RouteParticles {
   setRoutes(routes: readonly RouteParticleRoute[]): void {
     this.buffers.geometry.dispose()
     this.buffers.material.dispose()
-    this.buffers = buildRoutes(routes)
+    this.buffers = buildRoutes(routes, this.dotTexture)
     this.points.geometry = this.buffers.geometry
     this.points.material = this.buffers.material
   }
@@ -110,5 +117,6 @@ export class RouteParticles {
   dispose(): void {
     this.buffers.geometry.dispose()
     this.buffers.material.dispose()
+    this.dotTexture.dispose()
   }
 }

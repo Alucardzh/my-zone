@@ -28,6 +28,23 @@ export const createHaloTexture = (): THREE.Texture => {
   return texture
 }
 
+/** 圆点贴图：中心实、边缘渐隐的径向渐变（灰度的，颜色由材质与顶点颜色染上去）。航线微粒用它，画出来是圆形的软点而不是方块 */
+export const createDotTexture = (): THREE.Texture => {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')!
+  const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32)
+  gradient.addColorStop(0, 'rgba(255,255,255,1)')
+  gradient.addColorStop(0.3, 'rgba(255,255,255,0.85)')
+  gradient.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 64, 64)
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export const createPlanetTexture = (): THREE.Texture => {
   const canvas = document.createElement('canvas')
   canvas.width = 256

@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
 import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, RENDER } from '../settings'
 import { accentForCategory } from '../accents'
+import { backgroundScaleFor } from '../core/backgroundScale'
 import { vec3, type Vec3 } from '../core/vec'
 import { assignOrbits, coreRadius, orbitSpeedFor, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
 import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
@@ -135,12 +136,16 @@ const statusVisual = (status: ConnectionStatus): StatusVisual => {
     case ConnectionStatus.BACKUP_AVAILABLE:
       return { color: 0x34d399, emissive: 0x0ea5e9, emissiveIntensity: 0.7, halo: 0x60a5fa, haloOpacity: 0.7, scale: 1.04, spin: 0.8, bob: 0.12 }
     case ConnectionStatus.UNAVAILABLE:
-      // 不可连接：灰色、死气沉沉——几乎不自转、无光晕、不浮动
-      return { color: 0x4b5563, emissive: 0x1f2937, emissiveIntensity: 0.12, halo: 0x6b7280, haloOpacity: 0.04, scale: 0.9, spin: 0.04, bob: 0 }
+      // 不可连接：灰色、死气沉沉——几乎不自转、无光晕、不浮动。
+      // 自发光取状态色本身：这两种灰色星球的夜面靠自发光保底（原因见下面「未检测」的说明），比「未检测」更暗，不晕开
+      return { color: 0x4b5563, emissive: 0x4b5563, emissiveIntensity: 0.9, halo: 0x6b7280, haloOpacity: 0.04, scale: 0.9, spin: 0.04, bob: 0 }
     case ConnectionStatus.CHECKING:
       return { color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.1, halo: 0xfbbf24, haloOpacity: 0.6, scale: 1.08, spin: 3.4, bob: 0.05 }
     default:
-      return { color: 0x93a6c8, emissive: 0x2a3952, emissiveIntensity: 0.5, halo: 0x94a3b8, haloOpacity: 0.24, scale: 1, spin: 0.45, bob: 0.04 }
+      // 未检测：自发光取状态色本身，夜面靠它保底。聚焦时镜头在星团外侧回望主星，看到的是星球的夜面；
+      // 夜面只剩环境光，灰色的星球在真实截图里是一个个黑点（新装的用户全部星球都是「未检测」）。
+      // 朝阳一面线性亮度约 0.39，低于辉光门槛 0.4，不晕开
+      return { color: 0x93a6c8, emissive: 0x93a6c8, emissiveIntensity: 0.4, halo: 0x94a3b8, haloOpacity: 0.24, scale: 1, spin: 0.45, bob: 0.04 }
   }
 }
 
@@ -229,6 +234,8 @@ export class StarScene {
   private readonly post: PostProcessing
   private readonly background: Background
   private readonly routeParticles = new RouteParticles()
+  // 背景当前放大到的倍数（1 = 没放大，此时远裁剪面就是 CAMERA.far）；缩放量变了才动背景与远裁剪面
+  private backgroundScale = 1
   private readonly world = new THREE.Scene()
   private readonly rootGroup = new THREE.Group()
   private readonly shared = {
@@ -297,19 +304,21 @@ export class StarScene {
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
+    // antialias 不开：画面先画进后期处理那个带多重采样的渲染目标再输出到屏幕（见 effects.ts），
+    // 渲染器自己的 antialias 用不上，开着只多占一份多重采样的帧缓冲
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(this.pixelRatio())
     this.renderer.setClearColor(0x05070f, 1)
 
     this.world.fog = new THREE.FogExp2(0x05070f, RENDER.fogDensity)
 
-    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.1, 4000)
+    this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.1, CAMERA.far)
 
     // 主星照亮星球：光从星图中心来，星球朝着星图中心的一面亮、背面是夜面；环境光让夜面不至于纯黑。
     // 点光源不随距离衰减（decay = 0）：three r155 之后点光源的强度是物理单位，默认按距离的平方衰减——
     // 星图的尺度是几十上百个单位，那样星球几乎照不亮，远近星团还悬殊
     this.world.add(new THREE.AmbientLight(RENDER.ambientColor, RENDER.ambientIntensity))
-    this.world.add(new THREE.PointLight(RENDER.starLightColor, RENDER.starLightIntensity, 0, 0))
+    this.world.add(new THREE.PointLight(RENDER.homeStarColor, RENDER.starLightIntensity, 0, 0))
 
     this.shared.haloTexture = createHaloTexture()
     this.shared.planetTexture = createPlanetTexture()
@@ -334,6 +343,8 @@ export class StarScene {
     this.post.setSize(this.width, this.height)
     this.camera.aspect = this.width / this.height
     this.camera.updateProjectionMatrix()
+    // 全景距离跟着宽高比变，镜头够得到的距离也跟着变：背景的尺度与远裁剪面要重算
+    this.fitBackground()
   }
 
   /**
@@ -407,12 +418,15 @@ export class StarScene {
       nebula.scale.setScalar(spec.radius * 3.4)
       group.add(nebula)
 
-      // 星团核心：半径随星球数变大
+      // 星团核心：半径随星球数变大。
+      // 核心是发光体，不吃雾：全景距离上雾会吃掉一半亮度，冷色主色的核心永远过不了辉光门槛
+      // （主星、航线微粒同理；星球、航线、光晕精灵照旧吃雾）
       const coreMaterial = new THREE.MeshStandardMaterial({
         color: accent,
         emissive: accent,
-        emissiveIntensity: 1.25,
-        roughness: 0.35
+        emissiveIntensity: RENDER.coreEmissiveBase,
+        roughness: 0.35,
+        fog: false
       })
       this.disposables.push(coreMaterial)
       const core = new THREE.Mesh(this.shared.coreGeometry, coreMaterial)
@@ -521,6 +535,8 @@ export class StarScene {
     }
     // 星图很小时退到包围球半径的下限：没有星团时镜头也要退到能看见一颗大小适中的主星
     this.mapRadius = Math.max(extent, LAYOUT.mapMinRadius)
+    // 星图变大了，镜头能退得更远：背景按比例放大，最近的一层星空仍在镜头够不着的地方
+    this.fitBackground()
   }
 
   /** 更新连接状态（只改状态，不重建对象） */
@@ -666,7 +682,6 @@ export class StarScene {
       const targetScale = cluster.coreRadius * (isDropTarget ? RENDER.coreDropScale : 1)
       const current = cluster.core.scale.x
       cluster.core.scale.setScalar(current + (targetScale - current) * 0.15)
-      cluster.coreMaterial.emissiveIntensity = 1.15 + Math.sin(time * 1.6 + cluster.center.x) * 0.25
 
       // 时间膨胀：镜头越靠近，这个星团的时间越慢、环越展开、轨道线越清晰。
       // 接近度每个星团每帧只在这里算一次，星球与轨道环都读存下来的值
@@ -674,6 +689,12 @@ export class StarScene {
       // 悬停在这个星团上（没悬停到具体星球）时，整个星团再放慢一档
       const hovered = this.hover?.kind === 'cluster' && this.hover.id === cluster.id
       cluster.proximity = proximity
+      // 核心的自发光：基准 + 呼吸，再按接近度调光。核心在全景里晕开，贴近之后是一块平的圆盘——
+      // 不调暗的话聚焦画面正中是一团刺眼的亮光，压住旁边的星球和标注（与主星调光是同一个办法）。
+      // 各星团按自己的接近度算，只有镜头贴近的那个暗下去；接近度跟着镜头走，本来就是平滑的，不用再平滑
+      cluster.coreMaterial.emissiveIntensity =
+        (RENDER.coreEmissiveBase + Math.sin(time * 1.6 + cluster.center.x) * RENDER.coreEmissivePulse) *
+        (1 - (1 - RENDER.coreFocusScale) * proximity)
       cluster.timeScale = timeScaleFor(proximity) * (hovered ? DILATION.hoverClusterTimeScale : 1)
       cluster.spread = spreadFor(proximity)
 
@@ -1242,6 +1263,30 @@ export class StarScene {
   private lens(): { fovV: number; fovH: number } {
     const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     return { fovV, fovH: 2 * Math.atan(Math.tan(fovV / 2) * this.camera.aspect) }
+  }
+
+  /**
+   * 镜头离星图中心最远够得到的距离：停在全景的最远处（全景距离 × maxDistanceFactor），
+   * 目标点又挪到最远（包围球半径 × targetLimit）。背景按它放大（见 core/backgroundScale.ts）——
+   * 最近的一层星空要放在这之外。
+   */
+  private cameraReach(): number {
+    return this.overviewDistance() * CAMERA.maxDistanceFactor + this.mapRadius * CAMERA.targetLimit
+  }
+
+  /**
+   * 让背景与远裁剪面跟上「镜头够得到的距离」：背景按 core/backgroundScale.ts 算出来的倍数整组放大，
+   * 远裁剪面按同一个倍数放大——最远一层星空比最近一层远得多，跟着放大之后可能超出原来的远裁剪面
+   * （竖屏或大星图下），不跟上就会被裁掉。缩放量没变时这三件都不做。
+   */
+  private fitBackground(): void {
+    const reach = this.cameraReach()
+    const scale = backgroundScaleFor(reach, RENDER.starLayerRadii[0], RENDER.backgroundReachMargin)
+    if (scale === this.backgroundScale) return
+    this.backgroundScale = scale
+    this.background.setCameraReach(reach)
+    this.camera.far = CAMERA.far * scale
+    this.camera.updateProjectionMatrix()
   }
 
   /**

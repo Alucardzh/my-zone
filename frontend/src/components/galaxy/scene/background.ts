@@ -3,16 +3,24 @@
 // 确定性地生成——同样的设置永远得到同一片星空，不用随机数。
 // 材质一律不吃雾：雾按镜头距离的平方衰减，镜头在全景时半径 520 的那一层平均只剩约 6%，
 // 再远的两层接近 0，开着雾等于白做。
+// 整个背景是一个组：镜头够得到的距离变了（setCameraReach）就整组按比例放大，
+// 最近的一层星空总在镜头够不着的地方。
 
 import * as THREE from 'three'
 import { RENDER } from '../settings'
+import { backgroundScaleFor } from '../core/backgroundScale'
 import { hashUnit } from '../core/hash'
 import type { Disposable } from './assets'
 
-/** 星图背景：挂在场景上，StarScene 每帧用场景时钟调 update */
+/** 星图背景：挂在场景上；StarScene 每帧用场景时钟调 update，数据或画布尺寸变了调 setCameraReach */
 export interface Background {
   /** time 是场景时钟（秒）：星空逐层慢转，尘埃缓慢漂移 */
   update(time: number): void
+  /**
+   * cameraReach 是镜头离星图中心最远够得到的距离（世界单位）：近到最近一层星空里去了就整组按比例放大。
+   * 缩放量没变时不重复写
+   */
+  setCameraReach(cameraReach: number): void
   /** 释放几何体、材质与贴图 */
   dispose(): void
 }
@@ -126,7 +134,7 @@ function createNebulaTexture(disposables: Disposable[]): THREE.Texture {
   // 四周压到全透明：光斑会伸到画布边缘，不压掉的话精灵会露出一条方边
   const vignette = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
   vignette.addColorStop(0, 'rgba(255,255,255,1)')
-  vignette.addColorStop(0.6, 'rgba(255,255,255,1)')
+  vignette.addColorStop(RENDER.nebulaVignetteStart, 'rgba(255,255,255,1)')
   vignette.addColorStop(1, 'rgba(255,255,255,0)')
   ctx.globalCompositeOperation = 'destination-in'
   ctx.fillStyle = vignette
@@ -157,9 +165,9 @@ function createNebulae(texture: THREE.Texture, disposables: Disposable[]): THREE
     disposables.push(material)
 
     const sprite = new THREE.Sprite(material)
-    // 高度压到宽度的 55%–100%：扁一些像云带
+    // 高度压到宽度的 nebulaAspectMin–100%：扁一些像云带
     const width = lerp(RENDER.nebulaScaleMin, RENDER.nebulaScaleMax, hash(SALT.scale))
-    sprite.scale.set(width, width * lerp(0.55, 1, hash(SALT.aspect)), 1)
+    sprite.scale.set(width, width * lerp(RENDER.nebulaAspectMin, 1, hash(SALT.aspect)), 1)
     const direction = sphereDirection(index, SALT_BASE.nebulae)
     sprite.position.set(
       direction.x * RENDER.nebulaRadius,
@@ -171,9 +179,22 @@ function createNebulae(texture: THREE.Texture, disposables: Disposable[]): THREE
   return group
 }
 
-/** 建背景并挂到 scene 上：三层星空、星云、尘埃都不随数据重建 */
+/** 建背景并挂到 scene 上：三层星空、星云、尘埃都不随数据重建，整组是一个 THREE.Group */
 export const createBackground = (scene: THREE.Scene): Background => {
+  // 少写一个值会静默少一层星星（那一层读出 undefined），所以先核对：按层排列的数组必须一样长
+  const layerCount = RENDER.starLayerRadii.length
+  if (
+    RENDER.starLayerCounts.length !== layerCount ||
+    RENDER.starLayerSizesPx.length !== layerCount ||
+    RENDER.starLayerOpacities.length !== layerCount ||
+    RENDER.starLayerSpinRates.length !== layerCount
+  ) {
+    throw new Error('RENDER 里星空各层的半径、点数、大小、不透明度、转速必须是同样多的层（数组长度一致）')
+  }
+
   const disposables: Disposable[] = []
+  const root = new THREE.Group()
+  scene.add(root)
   const starPalette = RENDER.starColors.map(hex => new THREE.Color(hex))
 
   // 三层星空：半径不同，镜头移动时各有各的视差
@@ -184,15 +205,15 @@ export const createBackground = (scene: THREE.Scene): Background => {
       SALT_BASE.starLayers + layer * SALT_STRIDE,
       () => radius,
       starPalette,
-      RENDER.starLayerSizes[layer],
+      RENDER.starLayerSizesPx[layer],
       RENDER.starLayerOpacities[layer],
       disposables
     )
-    scene.add(points)
+    root.add(points)
     starLayers.push(points)
   })
 
-  scene.add(createNebulae(createNebulaTexture(disposables), disposables))
+  root.add(createNebulae(createNebulaTexture(disposables), disposables))
 
   // 尘埃：球内均匀，镜头推进时从身边掠过，有速度感
   const dust = createPointCloud(
@@ -204,7 +225,10 @@ export const createBackground = (scene: THREE.Scene): Background => {
     RENDER.dustOpacity,
     disposables
   )
-  scene.add(dust)
+  root.add(dust)
+
+  // 整组当前的缩放倍数：没变就不重复写
+  let scale = 1
 
   return {
     update(time: number): void {
@@ -215,6 +239,14 @@ export const createBackground = (scene: THREE.Scene): Background => {
       dust.rotation.y = time * RENDER.dustSpinRate
       dust.position.y = Math.sin(time * RENDER.dustDriftFrequency) * RENDER.dustDriftAmplitude
     },
+
+    setCameraReach(cameraReach: number): void {
+      const next = backgroundScaleFor(cameraReach, RENDER.starLayerRadii[0], RENDER.backgroundReachMargin)
+      if (next === scale) return
+      scale = next
+      root.scale.setScalar(scale)
+    },
+
     dispose(): void {
       for (const item of disposables) item.dispose()
     }
