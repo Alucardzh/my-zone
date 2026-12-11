@@ -1079,6 +1079,23 @@ git add frontend/src/components/galaxy
 git commit -m "星图阶段1：辉光、被主星照亮的星球、航线微粒、背景纵深与渲染暂停"
 ```
 
+**修复轮（2026-12-11，控制者浏览器检查与审查之后追加；与上面的正文同等效力）：**
+
+- **辉光门槛与星团核心**（审查的 Important：计划给的门槛 0.55 过不了 Step 4 的「星团核心有辉光」。`UnrealBloomPass` 的高通按线性亮度算，8 种主色里 4 种的核心线性亮度只有 0.34–0.36，乘自发光 1.15–1.4 也过不了 0.55。下面的取值是控制者在页面里逐项换着看过的）：
+  - `RENDER.bloomThreshold` 0.55 → **0.4**。
+  - 星团核心的自发光从 `1.15 + sin × 0.25` 改成 **`1.3 + sin × 0.1`**（范围 1.2–1.4）：最暗的主色 0.34 × 1.2 = 0.41，任何相位都过门槛。
+  - 聚焦时该星团的核心调光（新设置 `RENDER.coreFocusScale: 0.6`）：自发光再乘 `1 − (1 − coreFocusScale) × cluster.proximity`。核心在全景里晕开，贴近之后是一块平的圆盘——否则聚焦画面正中是一团刺眼的亮光，把它旁边的星球和标注压住（与主星的 `homeStarFocusScale` 是同一个办法）。`proximity` 每帧已经按镜头平滑过，直接用。
+  - 星空第一层的不透明度 0.5 → **0.38**（第二、三层 0.35、0.22 不动）：白星点 × 0.5 会过 0.4 的门槛，几千颗一起晕开。
+  - 最热航线上微粒的亮度上限 `routeParticleBrightnessMax` 1 → **1.4**：冷色主色 × 1.4 = 0.48，过门槛。
+  - 航线本身不晕开：它的不透明度最高 0.38，线性亮度不到 0.25；要过门槛得画到约 0.7，线太亮。航线的光感由微粒和核心承担。
+  - 新增的设置项都进 `RENDER`，注释写清为什么。
+- **灰色星球的夜面保底**（控制者发现）：聚焦时镜头在星团外侧回望主星，看到的是星球的夜面；全景里靠近镜头这一侧的星团也一样。夜面只剩环境光（0.25）乘反照率，「未检测」与「不可连接」两种状态原先靠 1.15 的环境光加 1.7 的平行光才看得出是个圆盘，换成主星点光源之后在真实截图里是一个个黑点（新装的用户全部星球都是「未检测」）。设计文档 §5.10 写的是「改由自发光 + 辉光产生光感」，夜面的保底交给自发光：`statusVisual` 里「未检测」改成 `emissive: 0x93a6c8, emissiveIntensity: 0.4`，「不可连接」改成 `emissive: 0x4b5563, emissiveIntensity: 0.9`（自发光取状态色本身）。这两种状态的夜面不晕开（「未检测」朝阳一面线性亮度约 0.39，低于门槛 0.4）。注释写明原因。
+- **大气边缘光的公式**（控制者补钉第 10 条的公式写错了，实现者的顾虑 2 属实）：背面网格露出的是轮廓外 0–12% 的一圈，`pow(1 − |n·v|, 幂)` 在贴着轮廓处最暗（0.17）、到外缘最亮（1.0）然后突然截断——是一圈带暗缝的硬边描边。改成 **`pow(|n·v|, 幂)`**：贴着轮廓最亮、向外渐隐到 0；`atmospherePower` 3 → **1.5**，`atmosphereOpacity` 0.35 → **0.8**。`scene/atmosphere.ts` 与 `settings.ts` 的注释同步（「幂越大，亮圈越贴着轮廓」仍然成立）。
+- **背景的尺度跟镜头走**（实现者的顾虑 4）：镜头离星图中心最远约 `overviewDistance × maxDistanceFactor + mapRadius × targetLimit`，默认数据下约 490；分类到 30 个以上就超过 520，镜头会穿进最近一层星空。改法：`core/backgroundScale.ts` 的纯函数 `backgroundScaleFor(cameraReach, nearestLayerRadius, margin)`——`cameraReach × margin` 不超过最近一层的半径时返回 1，否则返回比值；补单测。`scene/background.ts` 里的对象都挂在一个 `THREE.Group` 下，`createBackground` 的返回值加 `setCameraReach(reach)`（缩放量没变时不重复写）。`StarScene` 在 `setData` 末尾和 `resize` 里调 `this.background.setCameraReach(this.cameraReach())`，`cameraReach()` 就是上面那个式子。新设置 `RENDER.backgroundReachMargin: 1.2`。
+- **航线微粒用圆形软点**（打磨）：`scene/assets.ts` 加一张确定性生成的圆点贴图（画布上的径向渐变，不用随机数，登记释放）；`RouteParticles` 的材质用它（`map` + `transparent`，仍是叠加混合、不写深度、顶点颜色）。贴图在构造时建一次，`setRoutes` 重建材质时沿用，`dispose` 时释放。星点与尘埃不动。
+- **审查的 Minor，一并改**：星云的长宽比下限 0.55 与暗角起点 0.6 进 `RENDER`（`nebulaAspectMin`、`nebulaVignetteStart`）；三层星空的四个数组长度不一致时在 `createBackground` 开头抛错（少写一个值会静默少一层星星）；`starLayerSizes` 改名 `starLayerSizesPx`；`starLightColor` 直接取 `homeStarColor` 的值（现在是同一个字面量写两遍）；渲染器的 `antialias: true` 改成 `false`（画面不再直接画到屏幕，留着只多占一份多重采样的帧缓冲）。
+- **不在本轮改、留给整支分支终审**：点大小是画布像素、不乘像素比；大气不吃雾、不随搜索淡化；`PLANET_RADIUS` 与 `LAYOUT.planetRadius` 是两个值相同的常量；场景层接线（像素比同步、暂停、调光、封顶）的冒烟测试要不要留一个精简版进仓库。
+
 ---
 
 ### Task 15: 阶段 1 收尾
