@@ -11,7 +11,7 @@ import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, sp
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
-import { clampPolar, sphericalFromDirection } from '../core/spherical'
+import { clampPolar, offsetDirection, sphericalFromDirection } from '../core/spherical'
 import {
   orbitDiscRadius,
   planetMinHitRadius,
@@ -23,6 +23,10 @@ import {
 } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
+import { createAtmosphereMaterial } from './atmosphere'
+import { createBackground, type Background } from './background'
+import { createPostProcessing, type PostProcessing } from './effects'
+import { RouteParticles, type RouteParticleRoute } from './routeParticles'
 import {
   PLANET_RADIUS,
   createCharSprite,
@@ -78,6 +82,10 @@ export interface StarMapDebug {
   zoomRatio: number
   flying: boolean
   hover: Pick
+  // 渲染状态：画布的像素比、已经渲染的帧数、上一帧渲染的耗时（毫秒）；页面隐藏时 frames 不再增加
+  pixelRatio: number
+  frames: number
+  frameMs: number
   clusters: Array<{
     id: number
     name: string
@@ -143,6 +151,8 @@ interface PlanetNode {
   group: THREE.Group
   mesh: THREE.Mesh
   material: THREE.MeshStandardMaterial
+  // 大气边缘光：颜色每帧跟着 material.color 走
+  atmosphereMaterial: THREE.ShaderMaterial
   haloMaterial: THREE.SpriteMaterial
   backupRingMaterial: THREE.MeshBasicMaterial
   editRingMaterial: THREE.MeshBasicMaterial
@@ -215,7 +225,10 @@ export class StarScene {
   private focusedCategoryId: number | null = null
 
   private readonly renderer: THREE.WebGLRenderer
-  private readonly starField: THREE.Points
+  // 后期处理（辉光）、背景（星空、星云、尘埃）与航线微粒：都不随数据重建，dispose 时释放
+  private readonly post: PostProcessing
+  private readonly background: Background
+  private readonly routeParticles = new RouteParticles()
   private readonly world = new THREE.Scene()
   private readonly rootGroup = new THREE.Group()
   private readonly shared = {
@@ -258,6 +271,18 @@ export class StarScene {
   // 进行中的星球拖拽（编辑模式）：被拖的星球与它的拖拽平面；没在拖时为 null
   private planetDrag: { node: PlanetNode; plane: THREE.Plane } | null = null
   private disposables: Disposable[] = []
+  // 主星的球体与光晕的材质：每次重建数据时换新的（旧的随 disposables 释放），没建过数据时为 null
+  private homeStarMaterial: THREE.MeshBasicMaterial | null = null
+  private homeStarHaloMaterial: THREE.SpriteMaterial | null = null
+  private readonly homeStarColor = new THREE.Color(RENDER.homeStarColor)
+  // 聚焦时主星的调光程度：0 = 原样，1 = 调足（球体颜色与光晕不透明度都乘 RENDER.homeStarFocusScale）。
+  // 只存这一个量，两个属性按它一起算，不会各走各的；每帧向目标平滑逼近
+  private focusDim = 0
+  // 页面隐藏时暂停渲染：update 一进来就返回，场景时钟也停住
+  private paused = false
+  // 已经渲染的帧数与上一帧渲染的耗时（毫秒）：debugState 报出来
+  private frames = 0
+  private frameMs = 0
 
   // 画布尺寸（CSS 像素）：屏幕坐标与宽高比都以它为准
   private width = 1
@@ -273,50 +298,28 @@ export class StarScene {
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(this.pixelRatio())
     this.renderer.setClearColor(0x05070f, 1)
 
-    this.world.fog = new THREE.FogExp2(0x05070f, 0.0035)
+    this.world.fog = new THREE.FogExp2(0x05070f, RENDER.fogDensity)
 
     this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.1, 4000)
 
-    this.world.add(new THREE.AmbientLight(0x93a5c8, 1.15))
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.7)
-    keyLight.position.set(40, 80, 50)
-    this.world.add(keyLight)
+    // 主星照亮星球：光从星图中心来，星球朝着星图中心的一面亮、背面是夜面；环境光让夜面不至于纯黑。
+    // 点光源不随距离衰减（decay = 0）：three r155 之后点光源的强度是物理单位，默认按距离的平方衰减——
+    // 星图的尺度是几十上百个单位，那样星球几乎照不亮，远近星团还悬殊
+    this.world.add(new THREE.AmbientLight(RENDER.ambientColor, RENDER.ambientIntensity))
+    this.world.add(new THREE.PointLight(RENDER.starLightColor, RENDER.starLightIntensity, 0, 0))
 
     this.shared.haloTexture = createHaloTexture()
     this.shared.planetTexture = createPlanetTexture()
 
-    // 星空背景
-    const starCount = 3200
-    const positions = new Float32Array(starCount * 3)
-    const colors = new Float32Array(starCount * 3)
-    for (let i = 0; i < starCount; i++) {
-      const radius = 260 + Math.random() * 700
-      const theta = Math.random() * Math.PI * 2
-      const phi = Math.acos(2 * Math.random() - 1)
-      positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta)
-      positions[i * 3 + 1] = radius * Math.cos(phi)
-      positions[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta)
+    // 背景与航线微粒直接挂在场景上（不随数据重建）：背景见 background.ts，微粒见 routeParticles.ts
+    this.background = createBackground(this.world)
+    this.world.add(this.routeParticles.points)
 
-      const tint = Math.random()
-      colors[i * 3] = 0.75 + tint * 0.25
-      colors[i * 3 + 1] = 0.8 + tint * 0.2
-      colors[i * 3 + 2] = 0.9 + tint * 0.1
-    }
-    const starGeometry = new THREE.BufferGeometry()
-    starGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-    starGeometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-    const starMaterial = new THREE.PointsMaterial({
-      size: 1.7,
-      sizeAttenuation: false,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85
-    })
-    this.starField = new THREE.Points(starGeometry, starMaterial)
-    this.world.add(this.starField)
+    // 后期处理（辉光）：此刻画布还没有尺寸，resize 会把真正的尺寸与像素比同步过来
+    this.post = createPostProcessing(this.renderer, this.world, this.camera, this.width, this.height)
 
     this.world.add(this.rootGroup)
   }
@@ -324,7 +327,11 @@ export class StarScene {
   resize(width: number, height: number): void {
     this.width = width || 1
     this.height = height || 1
+    // 像素比每次重设：窗口挪到像素比不同的屏幕上时 devicePixelRatio 会变。后期处理跟着同步：
+    // 尺寸按 CSS 像素传，像素比变了它先 setPixelRatio 再 setSize（见 effects.ts）
+    this.renderer.setPixelRatio(this.pixelRatio())
     this.renderer.setSize(this.width, this.height, false)
+    this.post.setSize(this.width, this.height)
     this.camera.aspect = this.width / this.height
     this.camera.updateProjectionMatrix()
   }
@@ -359,6 +366,9 @@ export class StarScene {
     const maxHeat = Math.max(0, ...specs.map(spec => spec.heat))
 
     this.createHomeStar()
+
+    // 显示着的星团的航线微粒：下面建航线时收进来，循环之后一次性交给航线微粒
+    const particleRoutes: RouteParticleRoute[] = []
 
     layouts.forEach((layout, index) => {
       // specs 与 layouts 一一对应（clusterSpecsFrom 保持输入顺序）
@@ -414,7 +424,7 @@ export class StarScene {
         map: this.shared.haloTexture,
         color: accent,
         transparent: true,
-        opacity: 0.85,
+        opacity: RENDER.coreHaloOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false
       })
@@ -465,11 +475,14 @@ export class StarScene {
       // 航线：主星到星团核心的一条细线，越热的星团越亮
       if (category.visible) {
         const routeGeometry = new THREE.BufferGeometry().setFromPoints([this.origin, center])
+        const share = heatShare(spec.heat, maxHeat)
         const routeMaterial = new THREE.LineBasicMaterial({
           color: accent,
           transparent: true,
-          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * heatShare(spec.heat, maxHeat)
+          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * share
         })
+        // 航线上的微粒：从主星流向星团，速度与亮度随热度占比升高
+        particleRoutes.push({ id: category.id, to: center, heatShare: share, color: accent })
         this.disposables.push(routeGeometry, routeMaterial)
         this.rootGroup.add(new THREE.Line(routeGeometry, routeMaterial))
       }
@@ -497,6 +510,9 @@ export class StarScene {
         orbits
       })
     })
+
+    // 航线微粒跟着航线一起重建：隐藏的分类不画航线，也就没有微粒
+    this.routeParticles.setRoutes(particleRoutes)
 
     // 包围球的球心固定在原点，半径取到最远的可见星团：保证全景里不会有星团被裁掉
     let extent = 0
@@ -588,9 +604,20 @@ export class StarScene {
     return { name: cluster.name, planetCount: cluster.planetCount, statusCounts }
   }
 
-  /** 记下聚焦状态（GalaxyView 在重建之后、聚焦状态变化时调用）：聚焦中不排星团标注，见 updateLabels */
+  /**
+   * 记下聚焦状态（GalaxyView 在重建之后、聚焦状态变化时调用）：聚焦中不排星团标注，见 updateLabels；
+   * 主星也随之调光，见 update。
+   */
   setFocus(categoryId: number | null): void {
     this.focusedCategoryId = categoryId
+  }
+
+  /**
+   * 暂停 / 恢复渲染（页面隐藏 / 再次可见时 GalaxyView 调）：暂停期间 update 什么都不做——不出帧、
+   * 场景时钟不推进、不算标注帧。镜头状态机在 GalaxyView 里照常推进，不受影响。
+   */
+  renderPaused(paused: boolean): void {
+    this.paused = paused
   }
 
   /**
@@ -610,13 +637,25 @@ export class StarScene {
     this.labelBlocks.length = rects.length
   }
 
-  /** 每帧更新对象并渲染；hover 是当前悬停的目标 */
+  /** 每帧更新对象并渲染；hover 是当前悬停的目标。renderPaused(true) 期间什么都不做 */
   update(dt: number, hover: Pick): void {
+    // 暂停渲染（页面隐藏）：不做每帧更新、不出帧。场景时钟也停住，恢复之后周期动画从停下的地方继续
+    if (this.paused) return
     this.hover = hover
     this.time += dt
     const time = this.time
 
-    this.starField.rotation.y = time * 0.006
+    this.background.update(time)
+    this.routeParticles.update(time)
+
+    // 聚焦时主星调光：聚焦的星团背后正对着主星，加了辉光后它的光晕会压过星球和标注。
+    // 球体颜色与光晕不透明度按同一个调光程度算，不会各走各的；还没建过数据（没有主星）时跳过
+    this.focusDim = smoothToward(this.focusDim, this.focusedCategoryId === null ? 0 : 1, dt, RENDER.homeStarFocusSeconds)
+    if (this.homeStarMaterial && this.homeStarHaloMaterial) {
+      const scale = 1 - (1 - RENDER.homeStarFocusScale) * this.focusDim
+      this.homeStarMaterial.color.copy(this.homeStarColor).multiplyScalar(scale)
+      this.homeStarHaloMaterial.opacity = RENDER.homeStarHaloOpacity * scale
+    }
 
     const aspect = this.width / this.height
 
@@ -674,6 +713,8 @@ export class StarScene {
       // 颜色与光晕过渡
       node.material.color.lerp(this.tmpColor.setHex(visual.color), 0.08)
       node.material.emissive.lerp(this.tmpColor.setHex(visual.emissive), 0.08)
+      // 大气边缘光跟着同一个状态色过渡
+      node.atmosphereMaterial.uniforms.color.value.copy(node.material.color)
 
       let emissiveTarget = visual.emissiveIntensity
       let scaleTarget = visual.scale
@@ -691,7 +732,7 @@ export class StarScene {
       node.material.emissiveIntensity += (emissiveTarget - node.material.emissiveIntensity) * 0.1
 
       node.haloMaterial.color.lerp(this.tmpColor.setHex(visual.halo), 0.08)
-      const haloTarget = visual.haloOpacity * (0.35 + node.dim * 0.65)
+      const haloTarget = visual.haloOpacity * RENDER.haloOpacityScale * (0.35 + node.dim * 0.65)
       node.haloMaterial.opacity += (haloTarget - node.haloMaterial.opacity) * 0.1
 
       // 搜索淡化
@@ -730,7 +771,11 @@ export class StarScene {
         iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
     }
 
-    this.renderer.render(this.world, this.camera)
+    // 经后期处理渲染（辉光 + 色调映射）；记下上一帧的耗时，frames 只在真正渲染之后才加一
+    const renderStartedAt = performance.now()
+    this.post.render()
+    this.frameMs = performance.now() - renderStartedAt
+    this.frames++
     this.updateLabels(dt)
   }
 
@@ -825,6 +870,8 @@ export class StarScene {
       }
     }
 
+    // 聚焦时镜头从轨道面升起的仰角（与 focusView 一致）：下面轨道盘半径的封顶要用
+    const tilt = THREE.MathUtils.degToRad(CAMERA.focusOffsetDeg)
     const clusters: ClusterScreen[] = []
     for (const cluster of this.shownClusters()) {
       cluster.core.getWorldPosition(point)
@@ -835,8 +882,9 @@ export class StarScene {
       // 轨道盘半径：核心到最外环上若干采样点的屏幕距离的最大值（落在镜头背后的采样点不算），
       // 镜头前方的采样点一个都没有时为 0，这时只剩核心可见轮廓的半径。
       // 再封顶到「聚焦这个星团时轨道盘在屏幕上的半径」：镜头贴近轨道面时，刚好在镜头前方的采样点
-      // 会投影到画面外很远，不封顶的话整屏都算落在轨道盘里。聚焦时镜头正对轨道面，各采样点的视图深度
-      // 都等于核心的，封顶恰好等于原来的值，不会削掉正常的轨道盘。
+      // 会投影到画面外很远，不封顶的话整屏都算落在轨道盘里。聚焦时镜头只从轨道面上升起 focusOffsetDeg，
+      // 各采样点的视图深度与核心的相差不到「盘半径 × sin θ」，封顶与真实的轨道盘半径相差不到 1 像素，
+      // 不会削掉正常的轨道盘。
       // 封顶之后还要保证不小于核心可见轮廓的半径：镜头比聚焦距离更近时核心在屏幕上比封顶值还大，
       // 只按封顶算的话核心看得见的外圈点不下去；比聚焦距离远时轮廓小于封顶值，结果不变。
       // 轮廓按球面算，不用「半径 × 球心处的每单位像素数」：球面更靠近镜头，镜头离得越近两者差得越多
@@ -849,9 +897,13 @@ export class StarScene {
         const edge = this.project(point, 0)
         if (edge) radius = Math.max(radius, Math.hypot(edge.x - center.x, edge.y - center.y))
       }
+      // 封顶按镜头升起的仰角 θ 算：盘在屏幕上压扁了 cos θ，近端一侧还比核心更靠近镜头
+      // （深度 = 聚焦距离 − 盘半径 × sin θ）、在屏幕上更大。θ = 0 时就是镜头正对轨道面的旧公式
       radius = orbitDiscRadius(
         radius,
-        cluster.orbitRadius * this.pixelsPerUnit(this.focusDistance(cluster)),
+        cluster.orbitRadius *
+          Math.cos(tilt) *
+          this.pixelsPerUnit(this.focusDistance(cluster) - cluster.orbitRadius * Math.sin(tilt)),
         silhouetteRadius(cluster.coreRadius, center.depth, this.pixelsPerUnit(center.depth))
       )
       clusters.push({ id: cluster.id, x: center.x, y: center.y, depth: center.depth, radius })
@@ -861,9 +913,9 @@ export class StarScene {
   }
 
   /**
-   * 聚焦某个星团时的镜头状态：目标点是星团核心，镜头停在星团外侧、沿航线回望主星
-   * （方位角与极角取航线的方向，极角收进镜头能到的范围，所以镜头正对轨道面），
-   * 距离让星团占满视口较短一边的 focusFill。
+   * 聚焦某个星团时的镜头状态：目标点是星团核心，镜头停在星团外侧回望主星——方向取航线的方向，
+   * 再朝上升起 CAMERA.focusOffsetDeg（聚焦时主星在星团正后方，加了辉光后它的光晕会压过星球和标注，
+   * 镜头升起之后两者在屏幕上错开一些），极角收进镜头能到的范围；距离让星团占满视口较短一边的 focusFill。
    * categoryId 为 null、该星团不在场景里、或者它被隐藏时回全景，此时 clusterId 为 null。
    */
   focusView(categoryId: number | null): { state: CameraState; clusterId: number | null } {
@@ -872,10 +924,15 @@ export class StarScene {
       return { state: overviewStateFor(this.bounds()), clusterId: null }
     }
 
-    // 这里按镜头能到的范围钳制；screenPoints 里轨道盘半径的封顶用的是没钳过的公式值（focusDistance）
+    // 这里按镜头能到的范围钳制；screenPoints 里轨道盘半径的封顶用的是没钳过的公式值（focusDistance 与升起的仰角）
     const distance = this.focusDistance(cluster)
     const maxDistance = this.overviewDistance() * CAMERA.maxDistanceFactor
-    const { azimuth, polar } = sphericalFromDirection(cluster.axis)
+    const { azimuth, polar } = sphericalFromDirection(
+      offsetDirection(
+        vec3(cluster.axis.x, cluster.axis.y, cluster.axis.z),
+        THREE.MathUtils.degToRad(CAMERA.focusOffsetDeg)
+      )
+    )
     return {
       state: {
         ...overviewStateFor(this.bounds()),
@@ -952,6 +1009,9 @@ export class StarScene {
       zoomRatio: rig ? rig.zoomRatio() : 1,
       flying: rig ? rig.isFlying() : false,
       hover: this.hover,
+      pixelRatio: this.renderer.getPixelRatio(),
+      frames: this.frames,
+      frameMs: this.frameMs,
       clusters,
       planets
     }
@@ -965,8 +1025,9 @@ export class StarScene {
     this.shared.ringGeometry.dispose()
     this.shared.haloTexture?.dispose()
     this.shared.planetTexture?.dispose()
-    this.starField.geometry.dispose()
-    ;(this.starField.material as THREE.Material).dispose()
+    this.background.dispose()
+    this.routeParticles.dispose()
+    this.post.dispose()
     this.renderer.dispose()
     this.world.clear()
     this.labelLayer?.dispose()
@@ -981,6 +1042,7 @@ export class StarScene {
     // 就不是「小而亮」的中心参照了（航线、星团、星球照常受雾影响）
     const material = new THREE.MeshBasicMaterial({ color: RENDER.homeStarColor, fog: false })
     this.disposables.push(material)
+    this.homeStarMaterial = material
     const star = new THREE.Mesh(this.shared.coreGeometry, material)
     star.scale.setScalar(LAYOUT.homeStarRadius)
     this.rootGroup.add(star)
@@ -995,6 +1057,7 @@ export class StarScene {
       fog: false
     })
     this.disposables.push(haloMaterial)
+    this.homeStarHaloMaterial = haloMaterial
     const halo = new THREE.Sprite(haloMaterial)
     halo.scale.setScalar(LAYOUT.homeStarRadius * RENDER.homeStarHaloScale)
     this.rootGroup.add(halo)
@@ -1045,17 +1108,25 @@ export class StarScene {
     mesh.rotation.x = 0.35
     group.add(mesh)
 
+    // 大气边缘光：套在星球外面、只画背面的一层网格，菲涅尔着色（着色器在 atmosphere.ts）。
+    // 几何体共享星球的球体，材质每颗一份：颜色要跟着状态色过渡
+    const atmosphereMaterial = createAtmosphereMaterial(visual.color, this.disposables)
+    const atmosphere = new THREE.Mesh(this.shared.planetGeometry, atmosphereMaterial)
+    atmosphere.scale.setScalar(RENDER.atmosphereScale)
+    group.add(atmosphere)
+
+    // 贴图光晕比原来小、也比原来淡：光感主要交给辉光
     const haloMaterial = new THREE.SpriteMaterial({
       map: this.shared.haloTexture,
       color: visual.halo,
       transparent: true,
-      opacity: visual.haloOpacity,
+      opacity: visual.haloOpacity * RENDER.haloOpacityScale,
       blending: THREE.AdditiveBlending,
       depthWrite: false
     })
     this.disposables.push(haloMaterial)
     const halo = new THREE.Sprite(haloMaterial)
-    halo.scale.setScalar(PLANET_RADIUS * 4.6)
+    halo.scale.setScalar(LAYOUT.planetRadius * RENDER.haloScale)
     group.add(halo)
 
     // 备用链接可连接时的蓝色光环
@@ -1129,6 +1200,7 @@ export class StarScene {
       group,
       mesh,
       material,
+      atmosphereMaterial,
       haloMaterial,
       backupRingMaterial,
       editRingMaterial,
@@ -1150,7 +1222,7 @@ export class StarScene {
     })
   }
 
-  /** 释放星团与星球占的资源并清空（共享的几何体、贴图与星空不在其中） */
+  /** 释放星团与星球占的资源并清空（共享的几何体、贴图，以及不随数据重建的背景、航线微粒与后期处理不在其中） */
   private clearObjects(): void {
     this.rootGroup.clear()
     for (const item of this.disposables) {
@@ -1162,6 +1234,8 @@ export class StarScene {
     // 进行中的拖拽随之作废：被拖的星球与落点高亮都属于已经释放的旧对象
     this.planetDrag = null
     this.dropClusterId = null
+    this.homeStarMaterial = null
+    this.homeStarHaloMaterial = null
   }
 
   /** 垂直与水平视场角（弧度） */
@@ -1344,5 +1418,10 @@ export class StarScene {
     // 而 screenPoints() 每次要调「星球数 + 采样点数 × 星团数」遍
     const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     return this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))
+  }
+
+  /** 画布的像素比：设备像素比，封顶到 RENDER.pixelRatioMax */
+  private pixelRatio(): number {
+    return Math.min(window.devicePixelRatio, RENDER.pixelRatioMax)
   }
 }

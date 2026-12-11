@@ -27,8 +27,9 @@ export const LAYOUT = {
   relaxSpring: 0.03,
 }
 
-// 渲染参数：主星、航线与拖拽落点高亮的颜色 / 尺寸 / 不透明度（其余渲染参数由 Task 14 补进这一组）。
-// 颜色为十六进制 RGB；带 Scale 的两项是倍数（无单位），带 Opacity 的三项是不透明度（0–1）
+// 渲染参数：主星、航线与拖拽落点高亮的颜色 / 尺寸 / 不透明度，以及辉光、光照、大气、航线微粒与背景。
+// 颜色为十六进制 RGB；带 Scale 的项是倍数（无单位），带 Opacity 的项是不透明度（0–1），
+// 带 Px 的项是像素（画布像素：点大小不随镜头距离变化，也不随设备的像素比放大）
 export const RENDER = {
   homeStarColor: 0xfff1d6, // 主星的颜色（暖白色），球体与光晕共用
   homeStarHaloScale: 4, // 主星光晕精灵的边长 = 主星半径（LAYOUT.homeStarRadius）× 该倍数；设计上主星要小而亮，光晕不能盖住最近的星团
@@ -36,6 +37,64 @@ export const RENDER = {
   routeBaseOpacity: 0.08, // 航线的基础不透明度（0–1）：没有热度的星团就是这个亮度
   routeHeatOpacity: 0.3, // 航线的热度加成（0–1）：航线不透明度 = 基础值 + 该值 × 热度占比（该星团热度 ÷ 最热星团热度）
   coreDropScale: 1.5, // 拖拽落点的星团核心：在它本来的半径上放大到这个倍数（无单位）
+
+  // —— 画布、后期处理与雾 ——
+  pixelRatioMax: 1.5, // 画布像素比（画布像素 ÷ CSS 像素）的上限：取设备像素比与它的较小者
+  msaaSamples: 4, // 后期处理的渲染目标每个像素的多重采样数：EffectComposer 默认建的渲染目标不带多重采样，antialias 会失效
+  bloomStrength: 0.9, // 辉光强度（无单位）
+  bloomRadius: 0.6, // 辉光半径（0–1）
+  bloomThreshold: 0.55, // 辉光门槛：线性亮度（0–1）超过它的像素才晕开
+  fogDensity: 0.0035, // 雾密度（1 / 世界长度）：FogExp2 按镜头距离的平方衰减；背景（星空、星云、尘埃）不吃雾
+
+  // —— 光照：主星处一个点光源，加一点环境光 ——
+  starLightColor: 0xfff1d6, // 点光源的颜色（暖白，与主星同色）
+  starLightIntensity: 2.2, // 点光源的强度：不随距离衰减，远近星团的星球一样亮
+  ambientColor: 0x93a5c8, // 环境光的颜色（偏蓝的灰）
+  ambientIntensity: 0.25, // 环境光的强度：星球的夜面不是纯黑
+
+  // —— 星球的大气边缘光、光晕，星团核心的光晕 ——
+  atmosphereScale: 1.12, // 大气网格放大到星球半径的倍数（无单位）
+  atmosphereOpacity: 0.35, // 大气边缘光的不透明度（0–1）
+  atmospherePower: 3, // 大气菲涅尔项的幂（无单位）：越大，亮圈越贴着轮廓
+  haloScale: 2.4, // 星球光晕精灵的边长 = 星球半径（LAYOUT.planetRadius）× 该倍数
+  haloOpacityScale: 0.4, // 星球光晕的不透明度乘上的系数：光感主要交给辉光，贴图光晕减弱
+  coreHaloOpacity: 0.25, // 星团核心的大光晕的不透明度（0–1）
+
+  // —— 聚焦时的主星调光：主星在星团正后方，光晕会压过星球和标注 ——
+  homeStarFocusScale: 0.5, // 聚焦时主星球体的颜色与光晕不透明度乘上的倍数（1 = 不变）
+  homeStarFocusSeconds: 0.6, // 主星调光的过渡时间常数（秒）：球体颜色与光晕不透明度一起过渡
+
+  // —— 航线微粒：每条航线上若干颗，从主星流向星团 ——
+  routeParticlesPerRoute: 6, // 每条航线上的微粒数
+  routeParticleSizePx: 3, // 微粒的点大小（像素）
+  routeParticleSpeedMin: 0.04, // 没有热度的航线上微粒的速度（每秒走完航线的比例，即 次 / 秒）
+  routeParticleSpeedMax: 0.25, // 最热的航线上微粒的速度（次 / 秒）
+  routeParticleBrightnessMin: 0.06, // 没有热度的航线上微粒的亮度：星团主色 × 该系数
+  routeParticleBrightnessMax: 1, // 最热的航线上微粒的亮度：星团主色 × 该系数
+
+  // —— 背景：三层星空、星云、尘埃。全部确定性生成，材质不吃雾 ——
+  // 镜头离星图中心最远约 490（全景距离 × 1.6 + 包围球半径 × 1.3），最近的一层要放在镜头够不着的地方：
+  // 镜头穿过去之后，朝星图看的那一侧就没有近层星星了
+  starLayerRadii: [520, 1000, 1800], // 三层星空的半径（世界单位），由近到远
+  starLayerCounts: [1200, 1600, 2200], // 各层的星点数，由近到远
+  starLayerSizes: [2.2, 1.6, 1.2], // 各层星点的大小（像素），逐层递减
+  starLayerOpacities: [0.5, 0.35, 0.22], // 各层星点的不透明度（0–1），逐层递减；都不超过辉光门槛，星点不参与辉光
+  starLayerSpinRates: [0.006, -0.0025, 0.001], // 各层绕 Y 轴的角速度（弧度 / 秒），正负号是转向
+  starColors: [0xffffff, 0xdbe7ff, 0xfff2d9, 0xffd9ad, 0x9fb3d1], // 星点的颜色（白、偏蓝、偏暖、偏橙，和一种暗的蓝灰），每颗按哈希取一种
+  nebulaCount: 8, // 星云精灵的个数
+  nebulaRadius: 1500, // 星云到星图中心的距离（世界单位）
+  nebulaScaleMin: 900, // 星云精灵的边长下限（世界单位）
+  nebulaScaleMax: 1500, // 星云精灵的边长上限（世界单位）
+  nebulaOpacityMin: 0.06, // 星云的不透明度下限（0–1）
+  nebulaOpacityMax: 0.12, // 星云的不透明度上限（0–1）
+  nebulaColors: [0x2563eb, 0x7c3aed, 0x0ea5e9, 0xdb2777, 0x4f46e5, 0x0d9488, 0x9333ea, 0x0891b2], // 星云的颜色，每团取一种
+  dustCount: 400, // 尘埃点数
+  dustRadius: 160, // 尘埃分布的半径（世界单位，以星图中心为球心）
+  dustSizePx: 1.8, // 尘埃的点大小（像素）
+  dustOpacity: 0.35, // 尘埃的不透明度（0–1）；尘埃的颜色也取 starColors
+  dustSpinRate: 0.012, // 尘埃绕 Y 轴漂移的角速度（弧度 / 秒）
+  dustDriftAmplitude: 3, // 尘埃整体上下漂移的幅度（世界单位）
+  dustDriftFrequency: 0.05, // 尘埃整体上下漂移的角频率（弧度 / 秒）
 }
 
 // 轨道相机常量：视场角与交互灵敏度、极角限制、平滑与惯性、
@@ -60,6 +119,7 @@ export const CAMERA = {
   focusFill: 0.7, // 聚焦单个星团时，星团占视口较短一边的比例（0–1）
   overviewPadding: 1.05, // 全景取景时布局外扩边距系数（无单位）
   flightSeconds: 1.2, // 镜头飞行（聚焦/全景过渡）时长（秒）
+  focusOffsetDeg: 15, // 聚焦时镜头方向从「沿航线」向上升起的角度（度）：主星在星团正后方，升起之后它的光晕不至于正压在星团上
 }
 
 // 时间膨胀常量：镜头接近星团时的时间流速与视觉过渡。

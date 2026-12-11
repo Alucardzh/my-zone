@@ -49,3 +49,37 @@ export function clampPolar(polar: number): number {
   const max = (CAMERA.polarMaxDeg * Math.PI) / 180
   return Math.min(max, Math.max(min, polar))
 }
+
+// up′ 的长度不超过这个值时，direction 已经竖直（与 +Y 共线），「朝 +Y」没有唯一的方向。
+// 只用来吸收浮点误差，不是可调数值
+const UP_EPSILON = 1e-6
+
+/**
+ * 把单位向量 direction 在「经过它和 +Y 的大圆」上朝 +Y 转 angleRad（弧度）。
+ * direction 竖直时经过它和 +Y 的大圆不唯一，改用 (1, 0, 0) 代替「指向 +Y 一侧」的那一半，转完仍在单位球面上。
+ * 返回新向量（长度与入参相同），不修改入参。
+ */
+export function offsetDirection(direction: Vec3, angleRad: number): Vec3 {
+  // up′ = +Y 去掉沿 direction 的分量：与 direction 垂直、指向 +Y 一侧，大圆就由这两个向量张成
+  const alongDirection = direction.y
+  let upX = -direction.x * alongDirection
+  let upY = 1 - direction.y * alongDirection
+  let upZ = -direction.z * alongDirection
+  const upLength = Math.sqrt(upX * upX + upY * upY + upZ * upZ)
+  if (upLength > UP_EPSILON) {
+    upX /= upLength
+    upY /= upLength
+    upZ /= upLength
+  } else {
+    upX = 1
+    upY = 0
+    upZ = 0
+  }
+  const cos = Math.cos(angleRad)
+  const sin = Math.sin(angleRad)
+  return vec3(
+    direction.x * cos + upX * sin,
+    direction.y * cos + upY * sin,
+    direction.z * cos + upZ * sin
+  )
+}

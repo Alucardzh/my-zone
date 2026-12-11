@@ -748,9 +748,19 @@ const cancelAllPointers = () => {
   clearHover()
 }
 
-// 标签页隐藏：与窗口失焦同样处理
+// 标签页隐藏：与窗口失焦同样处理，并暂停渲染（标签页不可见时不出帧）。
+// 再次可见时恢复：先把 lastTime 重置——隐藏期间 requestAnimationFrame 不回调，不重置的话
+// 恢复后第一帧的 dt 会被钳到 0.1 秒，镜头跳一下
 const onVisibilityChange = () => {
-  if (document.visibilityState === 'hidden') cancelAllPointers()
+  if (document.visibilityState === 'hidden') {
+    cancelAllPointers()
+    scene?.renderPaused(true)
+    return
+  }
+  if (scene) {
+    lastTime = performance.now()
+    scene.renderPaused(false)
+  }
 }
 
 // 指针离开画布：没有指针按着时清掉悬停与提示。
@@ -992,7 +1002,7 @@ onMounted(() => {
   canvas.addEventListener('dblclick', onDoubleClick)
   // Esc 在 window 上监听：焦点落在画布之外（比如侧边栏的按钮上）时也要能回到全景
   window.addEventListener('keydown', onKeyDown)
-  // 拿不到 pointerup 时的兜底：窗口失焦、标签页隐藏
+  // 拿不到 pointerup 时的兜底：窗口失焦、标签页隐藏（隐藏时同时暂停渲染）
   window.addEventListener('blur', cancelAllPointers)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
