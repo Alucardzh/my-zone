@@ -95,6 +95,12 @@ describe('carryOrbitPhase（跨重建保留公转相位）', () => {
     slots.map(slot => ({ id: slot.id, ring: slot.ring, slotAngle: slot.angle, orbitAngle: slot.angle + deltas[slot.id] }))
   /** 场景里的做法：一个星团的槽位只由它自己的星球决定，重建时拿这个星团自己的旧记录去续相位 */
   const rebuild = (old: OrbitHistory[], ids: number[]): number[] => carryOrbitPhase(old, assignOrbits(ids))
+  /** 重建之后每颗星球相对自己新槽位转过了多少（id → 相位）：留下来的是不是带着自己的相位，看它就知道 */
+  const phases = (old: OrbitHistory[], ids: number[]): Map<number, number> => {
+    const slots = assignOrbits(ids)
+    const angles = carryOrbitPhase(old, slots)
+    return new Map(slots.map((slot, i) => [slot.id, wrap(angles[i] - slot.angle)] as const))
+  }
 
   it('只改名（槽位都没变）：每颗星球的新旧公转角是同一个角度，只差 2π 的整数倍', () => {
     const ids = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -114,68 +120,110 @@ describe('carryOrbitPhase（跨重建保留公转相位）', () => {
     expect(old[6].orbitAngle).toBeLessThan(0)
   })
 
-  it('别的星团增删：本星团每颗星球的角度不变；那个星团里槽位变了的和新来的落在参考 delta 上', () => {
+  it('别的星团增删：本星团每颗星球的角度不变', () => {
     const dev = [1, 2, 3, 4, 5, 6, 7]
-    const deltas = { 1: 0.11, 2: 0.12, 3: 0.13, 4: 0.14, 5: 0.15, 6: 0.16, 7: 0.17, 20: 0.5, 21: 0.6, 22: 9 }
+    const deltas: Record<number, number> = { 1: 0.11, 2: 0.12, 3: 0.13, 4: 0.14, 5: 0.15, 6: 0.16, 7: 0.17 }
     const oldDev = flown(assignOrbits(dev), deltas)
-    const oldLife = flown(assignOrbits([20, 21]), deltas)
 
     // DEV 只改了个名字：逐颗不变
     const devAngles = rebuild(oldDev, dev)
     oldDev.forEach((record, i) => expect(apart(devAngles[i], record.orbitAngle)).toBeLessThan(1e-9))
-
-    // LIFE 从两颗变三颗：20 的槽位没变（仍是 0 号），带着自己的 delta；
-    // 21 的槽位角从 π 变成 2π/3，新来的 22 没有旧记录——两颗都落在参考 delta 上，参考值是 20 的（id 最小、槽位没变）
-    const [a20, a21, a22] = rebuild(oldLife, [20, 21, 22])
-    expect(apart(a20, oldLife[0].orbitAngle)).toBeLessThan(1e-9)
-    expect(wrap(a21 - slotAngle(1, 3, 0))).toBeCloseTo(0.5, 12)
-    expect(wrap(a22 - slotAngle(2, 3, 0))).toBeCloseTo(0.5, 12)
-
-    // 删掉一颗：21 的槽位角变回 π，不在 next 里的 22 不考虑；输出与 next 一一对应
-    const [b20, b21] = rebuild(flown(assignOrbits([20, 21, 22]), deltas), [20, 21])
-    expect(wrap(b20 - slotAngle(0, 2, 0))).toBeCloseTo(0.5, 12)
-    expect(wrap(b21 - slotAngle(1, 2, 0))).toBeCloseTo(0.5, 12)
   })
 
-  it('环里插入一颗：槽位变了的老星球与新来的都落在参考 delta 上，老的保持相对间隔', () => {
-    const deltas = { 1: 0.5, 2: 0.6, 3: 0.7, 4: 0.8, 5: 0.9, 6: 1.0, 9: 99 }
-    const old = flown(assignOrbits([1, 2, 3, 4, 5, 6]), deltas)
-    // 新来的 9 排在第二位：1 的槽位没变，2–5 往后挪一格，6 被挤到第二环
-    const next = assignOrbits([1, 9, 2, 3, 4, 5, 6])
-    const angles = carryOrbitPhase(old, next)
-    const byId = new Map(next.map((slot, i) => [slot.id, angles[i]] as const))
+  it('本星团增删：留下来的各带着自己的相位（槽位角变了也不变），新来的落在参考 delta 上', () => {
+    const deltas: Record<number, number> = { 20: 0.5, 21: 0.6, 22: 99 }
+    // 两颗变三颗：环里从两等分变成三等分，21 的槽位角从 π 变成 2π/3——它还在这个环里，相位不变。
+    // 新来的 22 没有旧记录，落在参考 delta 上：留下来的是 20 与 21，取 id 小的 20
+    const grown = phases(flown(assignOrbits([20, 21]), deltas), [20, 21, 22])
+    expect(grown.get(20)).toBeCloseTo(0.5, 12)
+    expect(grown.get(21)).toBeCloseTo(0.6, 12)
+    expect(grown.get(22)).toBeCloseTo(0.5, 12)
+    // 删掉一颗：槽位角变回去，留下来的照旧；不在 next 里的 22 不考虑，输出与 next 一一对应
+    const shrunk = phases(flown(assignOrbits([20, 21, 22]), deltas), [20, 21])
+    expect(shrunk.size).toBe(2)
+    expect(shrunk.get(20)).toBeCloseTo(0.5, 12)
+    expect(shrunk.get(21)).toBeCloseTo(0.6, 12)
+  })
 
-    // 1 槽位没变：停在自己的 delta 上
-    expect(wrap(byId.get(1)! - slotAngle(0, 6, 0))).toBeCloseTo(0.5, 12)
-    // 2–5 槽位变了：不带走自己的 delta，落到参考值上——参考值是 1 的 0.5（内环里槽位没变的只有它）
-    for (const id of [2, 3, 4, 5]) expect(wrap(byId.get(id)! - slotAngle(id, 6, 0))).toBeCloseTo(0.5, 12)
-    // 新来的 9 也落在同一个参考值上，和其余的保持均匀
-    expect(wrap(byId.get(9)! - slotAngle(1, 6, 0))).toBeCloseTo(0.5, 12)
-    for (let slot = 0; slot < 6; slot++) {
-      const current = next.find(s => s.ring === 0 && s.slot === slot)!
-      const following = next.find(s => s.ring === 0 && s.slot === slot + 1)
-      if (following) expect(byId.get(following.id)! - byId.get(current.id)!).toBeCloseTo(FULL_TURN / 6, 12)
+  it('环里插入一颗：留下来的各带着自己的相位（槽位往后挪了也不变），新来的落在参考 delta 上', () => {
+    const deltas: Record<number, number> = { 1: 0.5, 2: 0.6, 3: 0.7, 9: 99 }
+    // 三颗变四颗：环里从三等分变成四等分，2 与 3 的槽位都挪了；新来的 9 排在最后
+    const result = phases(flown(assignOrbits([1, 2, 3]), deltas), [1, 2, 3, 9])
+    expect(result.get(1)).toBeCloseTo(0.5, 12)
+    expect(result.get(2)).toBeCloseTo(0.6, 12)
+    expect(result.get(3)).toBeCloseTo(0.7, 12)
+    // 参考取留下来的里 id 最小的 1
+    expect(result.get(9)).toBeCloseTo(0.5, 12)
+  })
+
+  it('往满环最前面插一颗更热的：整环槽位都变，留下来的每一颗相位不变，新来的落在参考 delta 上', () => {
+    const ids = [9, 1, 2, 3, 4, 5, 6]
+    const before = assignOrbits([1, 2, 3, 4, 5, 6])
+    const after = assignOrbits(ids)
+    // 留在内环的 1–5 槽位都往后挪了一格
+    for (const id of [1, 2, 3, 4, 5]) {
+      expect(after.find(slot => slot.id === id)!.angle).not.toBe(before.find(slot => slot.id === id)!.angle)
     }
-    // 6 换到第二环：之前那个环里没有槽位没变的星球，参考值取 0
-    expect(byId.get(6)).toBe(slotAngle(0, 1, 1))
+    const deltas: Record<number, number> = { 1: 0.5, 2: 0.6, 3: 0.7, 4: 0.8, 5: 0.9, 6: 1.0, 9: 99 }
+    const result = phases(flown(before, deltas), ids)
+    for (const id of [1, 2, 3, 4, 5]) expect(result.get(id)).toBeCloseTo(deltas[id], 12)
+    // 参考取留下来的里 id 最小的 1（在 next 里排在它前面的 9 没有旧记录，当不了参考）
+    expect(result.get(9)).toBeCloseTo(0.5, 12)
+
+    // 整环带着同一个相位一起转时（最常见的情况）：留下来的之间仍是一个槽位的间隔，整环没有跳
+    const together = phases(flown(before, { 1: 0.4, 2: 0.4, 3: 0.4, 4: 0.4, 5: 0.4, 6: 0.4 }), ids)
+    for (const slot of after) expect(together.get(slot.id)).toBeCloseTo(0.4, 12)
+    expect(after.filter(slot => slot.ring === 0).map(slot => slot.id)).toEqual([9, 1, 2, 3, 4, 5])
+  })
+
+  it('被挤到新一环的那一颗相位不变；挤过去的不止一颗时，跟着它们里 id 最小的一颗', () => {
+    const deltas: Record<number, number> = { 1: 0.5, 2: 0.6, 3: 0.7, 4: 0.8, 5: 0.9, 6: 1.0, 9: 99, 10: 99 }
+    const old = flown(assignOrbits([1, 2, 3, 4, 5, 6]), deltas)
+    // 内环满了，6 被挤到新建的第二环、独自一颗：这个环里没有留下来的，它自己的 delta 就是参考值
+    const one = phases(old, [9, 1, 2, 3, 4, 5, 6])
+    expect(one.get(6)).toBeCloseTo(1.0, 12)
+    // 一次挤过去两颗（5 与 6）：参考值取它们里 id 小的 5 的，两颗相位相同，仍按槽位隔开半个圈
+    const ids = [9, 10, 1, 2, 3, 4, 5, 6]
+    const slots = assignOrbits(ids)
+    expect(slots.filter(slot => slot.ring === 1).map(slot => slot.id)).toEqual([5, 6])
+    const angles = carryOrbitPhase(old, slots)
+    const angleOf = (id: number): number => angles[slots.findIndex(slot => slot.id === id)]
+    const two = phases(old, ids)
+    expect(two.get(5)).toBeCloseTo(0.9, 12)
+    expect(two.get(6)).toBeCloseTo(0.9, 12)
+    expect(angleOf(6) - angleOf(5)).toBeCloseTo(Math.PI, 12)
   })
 
   it('换环：落在新环的参考 delta 上，不带走自己在旧环的 delta', () => {
     const deltas: Record<number, number> = { 1: 0.1, 2: 0.2, 3: 0.3, 4: 0.4, 5: 0.5, 6: 0.6, 7: 0.7, 8: 0.8 }
     const old = flown(assignOrbits([1, 2, 3, 4, 5, 6, 7, 8]), deltas)
-    // 名次变了，6 和 7 对调：6 从内环换到第二环，7 从第二环换到内环
-    const next = assignOrbits([1, 2, 3, 4, 5, 7, 6, 8])
-    const angles = carryOrbitPhase(old, next)
-    const byId = new Map(next.map((slot, i) => [slot.id, angles[i]] as const))
-
-    // 留在原环、槽位没变的 1–5 与 8：各自的 delta
-    for (const id of [1, 2, 3, 4, 5]) expect(wrap(byId.get(id)! - slotAngle(id - 1, 6, 0))).toBeCloseTo(deltas[id], 12)
-    expect(wrap(byId.get(8)! - slotAngle(1, 2, 1))).toBeCloseTo(0.8, 12)
-    // 换进内环的 7：内环里槽位没变的是 1–5，参考值取 id 最小的 1 的
-    expect(wrap(byId.get(7)! - slotAngle(5, 6, 0))).toBeCloseTo(0.1, 12)
-    // 换到第二环的 6：第二环里槽位没变的只有 8，参考值取它的
-    expect(wrap(byId.get(6)! - slotAngle(0, 2, 1))).toBeCloseTo(0.8, 12)
+    // 名次变了，6 与 7 对调：6 从内环换到第二环，7 从第二环换到内环
+    const result = phases(old, [1, 2, 3, 4, 5, 7, 6, 8])
+    // 留在原环的：各自的 delta
+    for (const id of [1, 2, 3, 4, 5]) expect(result.get(id)).toBeCloseTo(deltas[id], 12)
+    expect(result.get(8)).toBeCloseTo(0.8, 12)
+    // 换进内环的 7：内环里留下来的是 1–5，参考值取 id 最小的 1 的
+    expect(result.get(7)).toBeCloseTo(0.1, 12)
+    // 换到第二环的 6：第二环里留下来的只有 8，参考值取它的
+    expect(result.get(6)).toBeCloseTo(0.8, 12)
   })
+
+  it('换了环、新槽位角又恰好等于旧槽位角：按新来者算（是不是留下来只看环，不看槽位角）', () => {
+    // 2 原先独自在第二环（槽位角 0.8 = 第二环的起始角），现在换到内环、新槽位角恰好也是 0.8
+    const sameAngle = 0.8
+    const next: OrbitSlot[] = [
+      { id: 1, ring: 0, slot: 0, slots: 2, angle: 0 },
+      { id: 2, ring: 0, slot: 1, slots: 2, angle: sameAngle }
+    ]
+    const old: OrbitHistory[] = [
+      { id: 1, ring: 0, slotAngle: 0, orbitAngle: 0.3 },
+      { id: 2, ring: 1, slotAngle: sameAngle, orbitAngle: sameAngle + 0.9 }
+    ]
+    const [, angle] = carryOrbitPhase(old, next)
+    // 不带走自己的 0.9，落在内环留下来那一颗（1）的相位上
+    expect(wrap(angle - sameAngle)).toBeCloseTo(0.3, 12)
+  })
+
 
   it('没有历史：等于槽位的基础角', () => {
     const next = assignOrbits([4, 3, 2, 1])

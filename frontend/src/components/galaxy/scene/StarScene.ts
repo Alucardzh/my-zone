@@ -168,7 +168,7 @@ interface PlanetNode {
   iconSprite: THREE.Sprite
   // 所在的环（0 = 最内环）。环的基础半径是 ringRadius(ring, 1)，实际半径再乘所在星团的 spread
   ring: number
-  // 建它时所在槽位的基础角（弧度）：重建时按它判断槽位变了没有（core/clusterOrbits.ts 的 carryOrbitPhase）
+  // 建它时所在槽位的基础角（弧度）：重建时 carryOrbitPhase 用「公转角 − 它」算这颗星球相对槽位转过了多少
   slotAngle: number
   // 当前的公转角（弧度）：每帧累加；建节点时的初值由 carryOrbitPhase 按 id 续上
   orbitAngle: number
@@ -501,7 +501,7 @@ export class StarScene {
         data.now
       )
       const siteById = new Map(layout.sites.map(site => [site.id, site]))
-      // 公转相位跨重建保留：槽位没变的停在原处，槽位变了或新来的落在所在环的参考相位上
+      // 公转相位跨重建保留：还在原来那个环里的带着自己的相位，换环的和新来的落在所在环的参考相位上
       const slots = assignOrbits(ranked.map(planet => planet.id))
       const orbitAngles = carryOrbitPhase(orbitsByCluster.get(category.id) ?? [], slots)
       for (let i = 0; i < slots.length; i++) {

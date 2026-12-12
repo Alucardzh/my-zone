@@ -78,7 +78,7 @@ export interface OrbitSlot {
 /**
  * 某个槽位的基础轨道角（弧度）：环内按该环的实际颗数均匀铺开，相邻两环的起始角再错开 ORBIT.ringPhaseOffset，
  * 避免上下两环的星球连成一条直线。
- * 重建前后同一个槽位算出来的值逐位相等：carryOrbitPhase 靠它判断槽位变了没有。
+ * 建节点时把它记在节点上，重建时 carryOrbitPhase 用「公转角 − 它」算这颗星球相对槽位转过了多少。
  */
 export function slotAngle(slot: number, slots: number, ring: number): number {
   return (slot / slots) * 2 * Math.PI + ring * ORBIT.ringPhaseOffset
@@ -108,45 +108,56 @@ export function assignOrbits(ids: number[]): OrbitSlot[] {
   return slots
 }
 
-/** 重建之前一颗星球在轨道上的记录：所在的环、建它时所在槽位的基础角、重建那一刻的公转角（弧度）。按星团分开收集 */
+/** 重建之前一颗星球在轨道上的记录，按星团分开收集 */
 export interface OrbitHistory {
   id: number
+  /** 所在的环 */
   ring: number
+  /** 建它时所在槽位的基础角（弧度） */
   slotAngle: number
+  /** 重建那一刻的公转角（弧度） */
   orbitAngle: number
 }
 
 /**
  * 跨重建保留公转相位：按新的轨道槽位算出每颗星球的初始公转角（弧度），返回值与 next 一一对应、顺序相同。
  * 公转角是每帧累加的量，能带走的只有「相对槽位转过了多少」：delta =（旧 orbitAngle − 旧 slotAngle）折算到 [0, 2π)。
- * - 槽位没变（旧 slotAngle 等于新槽位的 angle）：新 angle + 它自己的 delta。与旧角度是同一个角度，
- *   只差 2π 的整数倍和浮点舍入——星球停在原处。
- * - 槽位变了，或者这颗星球不在这份旧记录里（新来的、从别的星团拖过来的）：新 angle + 所在环的参考 delta。
- *   参考值取「之前就在这个环里、且槽位没变」的星球里 id 最小的一颗的 delta，一颗都没有取 0。
- *   同一环里角速度相同、相对角度永远不变，均匀分布全靠槽位：新来的带自己的 delta（或取 0）会永远叠在
- *   别人旁边转；跟着留下来的那一颗走，整环才保持均匀。
+ * - 之前就在同一个环里（不管槽位变没变）：新 angle + 它自己的 delta。与旧角度是同一个角度，只差 2π 的整数倍
+ *   和浮点舍入——星球停在原处；槽位往后挪了的，相对槽位转过的量也不变。是不是「留下来」只看环：
+ *   同一环里角速度相同，星球之间的相对角度永远不变，各带各的 delta 不会走散。
+ * - 这个环的新来者（old 里没有它，或者它之前在别的环）：新 angle + 这个环的参考 delta。参考值按顺序找：
+ *   先取留下来的（之前就在这个环里）星球里 id 最小的一颗的 delta；一颗都没有，再取新来者里有旧记录的
+ *   （从别的环挤过来的）里 id 最小的一颗的 delta；都没有取 0。
+ *   新来者带着自己的 delta（或取 0）会永远叠在别人旁边转；跟着本环的星球走，整环才保持均匀——
+ *   整环都是新来者时它们跟着其中 id 最小的一颗，彼此仍按槽位铺开。
+ * old 是本星团的旧记录：从别的星团拖过来的星球在这里没有旧记录，按新来的算。
  * 旧记录里有、next 里没有的星球（删掉了、拖去别的星团了）不考虑。
  */
 export function carryOrbitPhase(old: OrbitHistory[], next: OrbitSlot[]): number[] {
   const previousById = new Map(old.map(record => [record.id, record] as const))
-  const nextById = new Map(next.map(slot => [slot.id, slot] as const))
-  // 各环的参考 delta：按 id 取最小的一颗，不依赖 old 的顺序
-  const reference = new Map<number, { id: number; delta: number }>()
-  for (const record of old) {
-    const slot = nextById.get(record.id)
-    if (!slot || slot.ring !== record.ring || slot.angle !== record.slotAngle) continue
-    const best = reference.get(record.ring)
-    if (!best || record.id < best.id) {
-      reference.set(record.ring, { id: record.id, delta: wrapAngle(record.orbitAngle - record.slotAngle) })
-    }
+  const deltaOf = (record: OrbitHistory): number => wrapAngle(record.orbitAngle - record.slotAngle)
+  /** 某个顺位上目前 id 最小的那一颗的 delta；来了 id 更小的就换掉 */
+  const lowest = (current: { id: number; delta: number } | undefined, record: OrbitHistory) =>
+    current && current.id < record.id ? current : { id: record.id, delta: deltaOf(record) }
+  // 参考值的两个顺位各自按环记：stayers 是留下来的，arrivers 是有旧记录的新来者。
+  // 只看 next 里这个环的星球，不依赖 next 的顺序
+  const stayers = new Map<number, { id: number; delta: number }>()
+  const arrivers = new Map<number, { id: number; delta: number }>()
+  for (const slot of next) {
+    const previous = previousById.get(slot.id)
+    if (!previous) continue
+    const rank = previous.ring === slot.ring ? stayers : arrivers
+    rank.set(slot.ring, lowest(rank.get(slot.ring), previous))
   }
 
   return next.map(slot => {
     const previous = previousById.get(slot.id)
-    if (previous && previous.slotAngle === slot.angle) {
-      return slot.angle + wrapAngle(previous.orbitAngle - previous.slotAngle)
+    // 之前就在这个环里：带着自己的相位，槽位挪没挪都一样
+    if (previous && previous.ring === slot.ring) {
+      return slot.angle + deltaOf(previous)
     }
-    return slot.angle + (reference.get(slot.ring)?.delta ?? 0)
+    // 新来者：落在所在环的参考相位上
+    return slot.angle + (stayers.get(slot.ring)?.delta ?? arrivers.get(slot.ring)?.delta ?? 0)
   })
 }
 
