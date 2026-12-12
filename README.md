@@ -204,6 +204,7 @@ npm run build
 - `POST /api/websites` - 创建网站
 - `PUT /api/websites/{id}` - 更新网站
 - `DELETE /api/websites/{id}` - 删除网站
+- `POST /api/websites/{id}/visit` - 上报一次访问，更新热度
 - `GET /api/categories` - 获取分类列表
 - `POST /api/auth/login` - 用户登录
 
