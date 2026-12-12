@@ -18,6 +18,8 @@ export interface LabelCandidate {
   baseOpacity: number
   forced: boolean
   highlight: boolean
+  /** 这条标注属于哪个星团（只有星团名带）：与它同属一个星团的星球不挡它，见 placeLabels */
+  ownerClusterId?: number
 }
 
 /** 障碍圆：标注要让开的屏幕区域（如星球本体、星团核心） */
@@ -25,6 +27,8 @@ export interface Obstacle {
   x: number
   y: number
   radius: number
+  /** 这个障碍是哪个星团里的星球（星团核心的障碍圆不带）：那个星团的星团名不让它，见 placeLabels */
+  ownerClusterId?: number
 }
 
 /** 矩形障碍：盖在标注上面的一块 HUD 面板（画布坐标，像素） */
@@ -57,6 +61,17 @@ function rectsIntersect(a: Rect, b: Rect): boolean {
   return a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top
 }
 
+/**
+ * 候选 c 的矩形 rect 是否被障碍 o 挡住（相切算相交）。
+ * 障碍圆带着与 c 相同的 ownerClusterId 时不算：那是它自己星团里的星球——
+ * 星团名只有核心正下方一个锚点，自己的星球公转经过时若也挡它，每转一圈名字就要消失一下
+ */
+function hitsObstacle(rect: Rect, c: LabelCandidate, o: LabelObstacle): boolean {
+  if (!('radius' in o)) return rectsIntersect(rect, o)
+  if (c.ownerClusterId !== undefined && c.ownerClusterId === o.ownerClusterId) return false
+  return rectHitsCircle(rect, o.x, o.y, o.radius)
+}
+
 /** 矩形是否与圆相交：取矩形上离圆心最近的点（圆心钳制进矩形），距离 ≤ 半径即相交 */
 function rectHitsCircle(r: Rect, cx: number, cy: number, radius: number): boolean {
   const nearestX = Math.min(r.right, Math.max(r.left, cx))
@@ -74,6 +89,8 @@ function rectHitsCircle(r: Rect, cx: number, cy: number, radius: number): boolea
  * 完全在视口外（连 forced 在内）不可见；forced 只要不完全出视口就可见，
  * 且它的矩形不记入「已放置」——只保证自己显示，不挤掉别的候选。
  * 非forced：与已放置矩形或任一障碍（圆、矩形都算，相切算相交）相交则隐藏，否则可见并记入已放置。
+ * 例外只有一个：星团名（候选带 ownerClusterId）不让自己星团里的星球（障碍圆带同一个 ownerClusterId）；
+ * 别的星团的星球、各星团的核心照旧挡它。星球名的候选不带 ownerClusterId，避让规则不变。
  */
 export function placeLabels(
   candidates: LabelCandidate[],
@@ -107,7 +124,7 @@ export function placeLabels(
     if (placed.some((r) => rectsIntersect(rect, r))) {
       return { key: c.key, visible: false }
     }
-    if (obstacles.some((o) => ('radius' in o ? rectHitsCircle(rect, o.x, o.y, o.radius) : rectsIntersect(rect, o)))) {
+    if (obstacles.some((o) => hitsObstacle(rect, c, o))) {
       return { key: c.key, visible: false }
     }
     placed.push(rect)

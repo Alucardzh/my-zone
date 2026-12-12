@@ -24,6 +24,8 @@ export interface LabelFrame {
   baseOpacity: number
   forced: boolean
   highlight: boolean
+  // 这条标注属于哪个星团（只有星团名带）：与它同属一个星团的星球不挡它，见 core/labelLayout.ts 的 placeLabels
+  ownerClusterId?: number
 }
 
 /** 图层里的一个节点 */
@@ -157,6 +159,7 @@ export class LabelLayer {
       candidate.y = frame.y + node.height / 2
       candidate.width = node.width
       candidate.height = node.height
+      candidate.ownerClusterId = frame.ownerClusterId
       candidate.priority = frame.priority
       candidate.baseOpacity = frame.baseOpacity
       candidate.forced = frame.forced

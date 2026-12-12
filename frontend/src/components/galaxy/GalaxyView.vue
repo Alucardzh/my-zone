@@ -805,11 +805,16 @@ const onDoubleClick = (event: MouseEvent) => {
   else rig.flyTo(scene.focusView(null).state)
 }
 
-// Esc：焦点不在输入框 / 文本域里、且正在聚焦某个星团时，飞回全景
+// Esc（焦点不在输入框 / 文本域里时）：右键菜单开着 → 只关菜单，星图不退出聚焦；
+// 否则正在聚焦某个星团 → 飞回全景
 const onKeyDown = (event: KeyboardEvent) => {
   if (event.key !== 'Escape') return
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return
+  if (menu.value.visible) {
+    menu.value.visible = false
+    return
+  }
   if (uiStore.focusedCategoryId !== null) uiStore.focusCategory(null)
 }
 
@@ -1038,6 +1043,12 @@ onMounted(() => {
     void nextTick(measureLabelBlocks)
   })
   resizeObserver.observe(root)
+
+  // HUD 面板在字体加载完成之后重量一次：图例、编辑模式提示里文字的尺寸要等字体就位才定得下来
+  // （标注节点已经这么做了，见 LabelLayer）。字体早就加载完了尺寸就不会再变，不必挂回调
+  if (document.fonts.status === 'loading') {
+    void document.fonts.ready.then(() => nextTick(measureLabelBlocks))
+  }
 
   // 开发钩子：浏览器控制台里用 __starmap.rig / __starmap.scene 查看镜头与场景
   if (import.meta.env.DEV) {

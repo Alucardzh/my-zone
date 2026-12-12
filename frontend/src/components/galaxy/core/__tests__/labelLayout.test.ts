@@ -94,3 +94,32 @@ describe('placeLabels 的矩形障碍（盖在标注上面的 HUD 面板）', ()
   it('圆与矩形可以混着给', () =>
     expect(shown(placeLabels([L('a', 500, 100, 1), L('b', 200, 100, 1), L('c', 700, 100, 1)], [{ x: 500, y: 100, radius: 10 }, panel], VP))).toEqual(['c']))
 })
+
+describe('placeLabels 的星团名与自己星团里的星球', () => {
+  // 星团名 name 的锚点在 (100, 100)：矩形连边距占 [46, 154] × [86, 114]。
+  // 一颗星球公转经过名字的位置，它的障碍圆 (110, 110, 半径 18) 压在这个矩形上
+  const name: LabelCandidate = { ...L('cluster:3', 100, 100, 1), ownerClusterId: 3 }
+  const ownPlanet = { x: 110, y: 110, radius: 18, ownerClusterId: 3 }
+  it('自己星团里的星球不挡自己的星团名', () =>
+    expect(shown(placeLabels([name], [ownPlanet], VP))).toEqual(['cluster:3']))
+  it('别的星团的星球照旧挡', () =>
+    expect(shown(placeLabels([name], [{ ...ownPlanet, ownerClusterId: 4 }], VP))).toEqual([]))
+  it('没说属于哪个星团的障碍圆（比如核心）照旧挡', () =>
+    expect(shown(placeLabels([name], [{ x: 110, y: 110, radius: 18 }], VP))).toEqual([]))
+  it('星球名的避让规则不变：同一颗星球照旧挡星球名', () => {
+    expect(shown(placeLabels([L('planet:7', 100, 100, 1)], [ownPlanet], VP))).toEqual([])
+  })
+  it('同一个星团名照旧被 HUD 面板挡住', () =>
+    expect(shown(placeLabels([name], [{ left: 50, top: 90, right: 150, bottom: 130 }], VP))).toEqual([]))
+  it('同一个星团名照旧被已放置的标注挡住', () => {
+    // 这条放得下（右边离障碍圆的圆心 20 像素，超过半径 18），占 [−18, 90] × [86, 114]，压住了星团名
+    const placed = L('planet:9', 36, 100, 5)
+    expect(shown(placeLabels([placed], [ownPlanet], VP))).toEqual(['planet:9'])
+    expect(shown(placeLabels([placed, name], [ownPlanet], VP))).toEqual(['planet:9'])
+  })
+  it('只放行带同一个 ownerClusterId 的那一颗，其余障碍照算', () => {
+    // 正下方 40 像素处还有一颗别的星团的星球（圆的边缘伸到矩形里）：星团名照样让位
+    expect(shown(placeLabels([name], [ownPlanet, { x: 100, y: 150, radius: 40 }], VP))).toEqual([])
+    expect(shown(placeLabels([name], [ownPlanet, { x: 100, y: 150, radius: 12 }], VP))).toEqual(['cluster:3'])
+  })
+})

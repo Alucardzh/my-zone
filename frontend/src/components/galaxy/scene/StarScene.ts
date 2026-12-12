@@ -1413,7 +1413,9 @@ export class StarScene {
    * - 锚点是标注的顶边中点：星团标注在核心可见轮廓的正下方（留 anchorGapPx 的空隙），
    *   星球标注在星球屏幕半径之外的正下方（留 leaderPx 的空隙给引线）。镜头背后的不输出。
    * - 障碍：各星团的核心（可见轮廓半径）、屏幕半径超过 obstaclePlanetPx 的星球（取它的屏幕半径），
-   *   以及 setLabelBlocks 记下的 HUD 面板矩形。
+   *   以及 setLabelBlocks 记下的 HUD 面板矩形。星团名带着自己星团的 id（ownerClusterId），
+   *   自己星团里的星球不挡它——星团名只有核心正下方一个锚点，自己的星球公转经过时每圈都要消失一下；
+   *   星球名不带，避让规则不变。
    * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
    * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出。
    * - 优先级是 折算热度 × heatWeight − 锚点到画面中心的像素距离；热度是 setData 那一刻折算好的，存在节点上。
@@ -1440,6 +1442,8 @@ export class StarScene {
       core.x = screen.x
       core.y = screen.y
       core.radius = corePx
+      // 核心的障碍圆不属于「哪个星团里的星球」：池对象上可能留着上一帧的值，显式清掉，它照旧挡自己星团的名字
+      core.ownerClusterId = undefined
       obstacles.push(core)
 
       // 镜头贴到核心上时可见轮廓半径是无穷大，没有可以放的锚点
@@ -1453,6 +1457,7 @@ export class StarScene {
         frame.baseOpacity = 1
         frame.forced = hovered
         frame.highlight = hovered
+        frame.ownerClusterId = cluster.id
         frames.push(frame)
       }
     }
@@ -1467,6 +1472,7 @@ export class StarScene {
         planet.x = screen.x
         planet.y = screen.y
         planet.radius = screen.radius
+        planet.ownerClusterId = node.clusterId
         obstacles.push(planet)
       }
 
@@ -1485,6 +1491,8 @@ export class StarScene {
       frame.baseOpacity = iconOpacityFor(cluster.proximity)
       frame.forced = hovered
       frame.highlight = hovered
+      // 星球名不带 ownerClusterId（池对象上一帧可能是星团名，要显式清掉）
+      frame.ownerClusterId = undefined
       frames.push(frame)
     }
 
