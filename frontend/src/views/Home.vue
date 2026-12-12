@@ -230,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useWebsitesStore, type WebsiteCreateInput } from '@/stores/websites'
 import { useUIStore } from '@/stores/ui'
@@ -412,18 +412,42 @@ const closeWebsiteDialog = () => {
   }
 }
 
-onMounted(async () => {
-  // 开发预览分支：仅当开发构建且路由显式声明 mockData 时（/dev/starmap）注入模拟数据。
-  // import.meta.env.DEV 为 false 时该分支连同动态 import 一起被裁剪，模拟数据不进生产包。
-  if (import.meta.env.DEV && route.meta.mockData === true) {
+// 开发预览（仅开发环境的 /dev/starmap）：把 store 换成模拟数据的沙盒——预览期间 store 的写动作不调接口，
+// 见 stores/websites.ts 的 enterPreview。
+// 动态 import 必须留在 import.meta.env.DEV 的判断里面：生产构建下 import.meta.env.DEV 为 false，整段被裁剪，
+// 模拟数据不进生产包
+const isPreviewRoute = () => import.meta.env.DEV && route.meta.mockData === true
+const enterPreview = async () => {
+  if (import.meta.env.DEV) {
     const { buildMockData, mockVariantFromLocation } = await import(
       '@/components/galaxy/dev/mockData'
     )
     const mock = buildMockData(mockVariantFromLocation())
-    websitesStore.categories = mock.categories
-    websitesStore.websites = mock.websites
+    websitesStore.enterPreview(mock.categories, mock.websites)
+  }
+}
+
+onMounted(async () => {
+  if (isPreviewRoute()) {
+    await enterPreview()
     return
   }
   await websitesStore.initData()
+})
+
+// 应用内在 / 与 /dev/starmap 之间切换时，两条路由共用本组件、不会重新挂载：预览的注入与撤销要跟着路由走。
+// 进入预览：注入模拟数据；离开预览：撤销并加载真实数据。首次挂载由上面的 onMounted 处理，这里不重复请求
+watch(isPreviewRoute, async isPreview => {
+  if (isPreview) {
+    await enterPreview()
+    return
+  }
+  websitesStore.leavePreview()
+  await websitesStore.initData()
+})
+
+// 预览途中本组件被直接卸载（比如跳去登录页）时上面的监听不再触发：卸载时撤掉沙盒，模拟数据不会留在 store 里
+onBeforeUnmount(() => {
+  if (websitesStore.isPreview) websitesStore.leavePreview()
 })
 </script>

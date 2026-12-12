@@ -14,7 +14,9 @@ import {
   createWebsiteApi,
   updateWebsiteApi,
   deleteWebsiteApi,
-  visitWebsiteApi
+  visitWebsiteApi,
+  type WebsiteResponse,
+  type WebsiteUpdatePayload
 } from '@/api/websites'
 import { heatAfterClick, parseHeatAt } from '@/components/galaxy/core/heat'
 import { handleApiError, rawFetch } from '@/api/common'
@@ -31,6 +33,25 @@ export type WebsiteCreateInput = WebsiteFormInput & {
   url: string
 }
 
+/**
+ * 更新网站时提交出去的字段：表单 / 拖拽给的更新里只有这几项会写进记录（接口路径与预览沙盒共用）
+ */
+const pickWebsiteUpdate = (updates: WebsiteFormInput): WebsiteUpdatePayload => ({
+  name: updates.name,
+  url: updates.url,
+  back_url: updates.back_url,
+  description: updates.description,
+  category_id: updates.category_id,
+  sort_order: updates.sort_order,
+  icon: updates.icon
+})
+
+/**
+ * 预览沙盒里的「更新」按接口的口径算：接口路径上字段要经 JSON 序列化才发得出去，
+ * 值为 undefined 的字段不会发出（后端按「不改」处理），本地改也一样
+ */
+const serializedFields = <T>(fields: Partial<T>): Partial<T> => JSON.parse(JSON.stringify(fields))
+
 export const useWebsitesStore = defineStore('websites', () => {
   const websites = ref<Website[]>([])
   const categories = ref<Category[]>([])
@@ -39,6 +60,8 @@ export const useWebsitesStore = defineStore('websites', () => {
   const searchQuery = ref('')
   const isLoading = ref(false)
   const error = ref<string | null>(null)
+  // 开发预览页（/dev/starmap）的沙盒：true 时本 store 里是模拟数据，不是后端的数据（见下面「开发预览的沙盒」）
+  const isPreview = ref(false)
 
   // 连接检测状态（仅手动触发）
   const isCheckingConnections = ref(false)
@@ -90,7 +113,6 @@ export const useWebsitesStore = defineStore('websites', () => {
     } else {
       hiddenCategories.value.add(categoryId)
     }
-    // 保存 localStorage
     saveCategoryVisibility()
   }
 
@@ -120,6 +142,9 @@ export const useWebsitesStore = defineStore('websites', () => {
 
   // 保存分类可见性到 localStorage
   const saveCategoryVisibility = () => {
+    // 预览状态下只改内存：模拟分类的隐藏状态不落盘（离开预览时按 localStorage 读回，见 leavePreview）
+    if (isPreview.value) return
+    // 保存 localStorage
     const hiddenArray = Array.from(hiddenCategories.value)
     localStorage.setItem('hiddenCategories', JSON.stringify(hiddenArray))
   }
@@ -137,18 +162,69 @@ export const useWebsitesStore = defineStore('websites', () => {
     }
   }
 
+  // ============ 开发预览的沙盒 ============
+  // 开发预览页（/dev/starmap）把 store 换成模拟数据：isPreview 为 true 期间，本 store 里的不是后端的数据。
+  // 七个写动作（增删改分类与网站、上报访问）只改本地状态、不调接口，返回值的形状与接口路径一致；
+  // fetchCategories / fetchWebsites / initData 直接返回，不会用真实数据盖掉模拟数据
+
+  /** 进入开发预览：store 换成给定的模拟数据（只在开发环境的预览页上调用，见 views/Home.vue） */
+  const enterPreview = (previewCategories: Category[], previewWebsites: Website[]) => {
+    isPreview.value = true
+    categories.value = [...previewCategories]
+    websites.value = [...previewWebsites]
+  }
+
+  /**
+   * 离开开发预览：清掉模拟数据，回到真实数据（调用方随后用 initData 加载）。
+   * 分类的隐藏状态按 localStorage 读回——预览期间对它的改动只在内存里
+   */
+  const leavePreview = () => {
+    isPreview.value = false
+    categories.value = []
+    websites.value = []
+    hiddenCategories.value = new Set()
+    loadCategoryVisibility()
+  }
+
+  /** 预览里新增一条记录的 id：现有分类与网站里最大的 id 再加 1 */
+  const nextPreviewId = (): number => {
+    let max = 0
+    for (const category of categories.value) max = Math.max(max, category.id)
+    for (const site of websites.value) max = Math.max(max, site.id)
+    return max + 1
+  }
+
+  /** 预览里改一条分类：返回改完的记录（与接口的返回同形），调用方再把它合进列表 */
+  const updateCategoryInPreview = (categoryId: number, updates: Partial<Category>): Category => {
+    const previous = categories.value.find(cat => cat.id === categoryId)
+    if (!previous) throw new Error('分类不存在')
+    return { ...previous, ...serializedFields(updates) }
+  }
+
+  /** 预览里改一条网站：只动提交出去的那几个字段（pickWebsiteUpdate），其余同 updateCategoryInPreview */
+  const updateWebsiteInPreview = (websiteId: number, updates: WebsiteFormInput): Website => {
+    const previous = websites.value.find(site => site.id === websiteId)
+    if (!previous) throw new Error('网站不存在')
+    // 类型按接口的返回算：接口路径上并进记录的就是一个 WebsiteResponse（清空的字段后端实际回 null，类型里没写出来）
+    const fields = serializedFields(pickWebsiteUpdate(updates)) as WebsiteResponse
+    return { ...previous, ...fields }
+  }
+
   // 添加分类
   const addCategory = async (category: Omit<Category, 'id'>) => {
     isLoading.value = true
     error.value = null
     
     try {
-      const newCategory = await createCategoryApi({
+      const newCategory: Category = isPreview.value
+        ? // 预览沙盒：不发请求，在本地加一条
+          { ...category, id: nextPreviewId() }
+        : await createCategoryApi({
         name: category.name,
         icon: category.icon,
         description: category.description,
         sort_order: category.sort_order || 0
-      })
+        })
       categories.value.push(newCategory)
       return newCategory
     } catch (err) {
@@ -165,7 +241,10 @@ export const useWebsitesStore = defineStore('websites', () => {
     error.value = null
     
     try {
-      const updatedCategory = await updateCategoryApi(categoryId, updates)
+      const updatedCategory: Category = isPreview.value
+        ? // 预览沙盒：在本地改
+          updateCategoryInPreview(categoryId, updates)
+        : await updateCategoryApi(categoryId, updates)
       const index = categories.value.findIndex(cat => cat.id === categoryId)
       if (index !== -1) {
         // 合并服务器返回的数据
@@ -184,7 +263,8 @@ export const useWebsitesStore = defineStore('websites', () => {
     error.value = null
     
     try {
-      await deleteCategoryApi(categoryId)
+      // 预览沙盒：不发请求，只删本地的
+      if (!isPreview.value) await deleteCategoryApi(categoryId)
       // 删除分类下的所有网 
       websites.value = websites.value.filter(site => site.category_id !== categoryId)
       // 删除分类
@@ -203,7 +283,21 @@ export const useWebsitesStore = defineStore('websites', () => {
     error.value = null
     
     try {
-      const newWebsite = await createWebsiteApi({
+      // 预览沙盒：不发请求，在本地加一条，id 接在现有最大的 id 后面
+      const newWebsite: Website = isPreview.value
+        ? {
+            id: nextPreviewId(),
+            name: website.name,
+            url: website.url,
+            back_url: website.back_url ?? undefined,
+            description: website.description ?? undefined,
+            category_id: website.category_id,
+            sort_order: website.sort_order || 0,
+            icon: website.icon,
+            heat: 0,
+            heat_at: null
+          }
+        : await createWebsiteApi({
         name: website.name,
         url: website.url,
         back_url: website.back_url,
@@ -211,7 +305,7 @@ export const useWebsitesStore = defineStore('websites', () => {
         category_id: website.category_id,
         sort_order: website.sort_order || 0,
         icon: website.icon,
-      })
+        })
       websites.value.push(newWebsite)
       return newWebsite
     } catch (err) {
@@ -228,15 +322,10 @@ export const useWebsitesStore = defineStore('websites', () => {
     error.value = null
     
     try {
-      const updatedWebsite = await updateWebsiteApi(websiteId, {
-        name: updates.name,
-        url: updates.url,
-        back_url: updates.back_url,
-        description: updates.description,
-        category_id: updates.category_id,
-        sort_order: updates.sort_order,
-        icon: updates.icon,
-      })
+      // 预览沙盒：在本地改（只动提交出去的那几个字段）
+      const updatedWebsite: Website = isPreview.value
+        ? updateWebsiteInPreview(websiteId, updates)
+        : await updateWebsiteApi(websiteId, pickWebsiteUpdate(updates))
       
       const index = websites.value.findIndex(site => site.id === websiteId)
       if (index !== -1) {
@@ -265,7 +354,8 @@ export const useWebsitesStore = defineStore('websites', () => {
     error.value = null
     
     try {
-      await deleteWebsiteApi(websiteId)
+      // 预览沙盒：不发请求，只删本地的
+      if (!isPreview.value) await deleteWebsiteApi(websiteId)
       websites.value = websites.value.filter(site => site.id !== websiteId)
     } catch (err) {
       error.value = handleApiError(err)
@@ -290,6 +380,9 @@ export const useWebsitesStore = defineStore('websites', () => {
     )
     websites.value[index].heat_at = new Date(heatAt).toISOString()
 
+    // 预览沙盒里没有后端可上报：只留本地的乐观热度
+    if (isPreview.value) return
+
     try {
       const result = await visitWebsiteApi(websiteId)
       // await 之后重新按 id 定位：期间数据可能被刷新/删除
@@ -305,6 +398,8 @@ export const useWebsitesStore = defineStore('websites', () => {
 
   // 加载分类数据
   const fetchCategories = async () => {
+    // 预览沙盒里是模拟数据：不拉真实数据盖掉它
+    if (isPreview.value) return
     isLoading.value = true
     error.value = null
     
@@ -321,6 +416,8 @@ export const useWebsitesStore = defineStore('websites', () => {
 
   // 加载网站数据
   const fetchWebsites = async () => {
+    // 预览沙盒里是模拟数据：不拉真实数据盖掉它
+    if (isPreview.value) return
     isLoading.value = true
     error.value = null
     
@@ -472,6 +569,8 @@ export const useWebsitesStore = defineStore('websites', () => {
   // 初始化数据（加载分类和网站）
   // 注意：连接状态不再自动检测，需要用户手动触发 checkAllWebsitesConnection()
   const initData = async () => {
+    // 预览沙盒里是模拟数据：不拉真实数据盖掉它，也不读 localStorage 里的分类显隐
+    if (isPreview.value) return
     // 先加载可见性设置
     loadCategoryVisibility()
 
@@ -505,6 +604,9 @@ export const useWebsitesStore = defineStore('websites', () => {
     fetchCategories,
     fetchWebsites,
     initData,
+    isPreview,
+    enterPreview,
+    leavePreview,
     isCheckingConnections,
     checkProgress,
     checkWebsiteConnection,

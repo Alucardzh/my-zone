@@ -64,9 +64,14 @@ const MOCK_STATUS_CYCLE: ConnectionStatus[] = [
   ConnectionStatus.UNAVAILABLE
 ]
 
+// 模拟数据的 id 基数：网站与分类的 id 都从它起（第 n 个的 id 是 基数 + n）。
+// 取一个大数，不与真实记录的 id 相撞。预览是一个沙盒（store 在预览状态下不调接口），这只是兜底：
+// 万一哪条模拟数据的 id 被拿去请求后端，也不会落在某条真实记录上
+const MOCK_ID_BASE = 1_000_000_000
+
 // 按同一套规则构造一颗模拟星球（i 为全局序号，从 0 起）
 const buildMockWebsite = (i: number, categoryId: number): Website => {
-  const id = i + 1
+  const id = MOCK_ID_BASE + i
   return {
     id,
     name: MOCK_WEBSITE_NAMES[i % MOCK_WEBSITE_NAMES.length],
@@ -85,12 +90,12 @@ const buildMockWebsite = (i: number, categoryId: number): Website => {
   }
 }
 
-// 构造一个模拟分类（id 从 1 起）
-const buildMockCategory = (id: number): Category => ({
-  id,
-  name: MOCK_CATEGORY_NAMES[id - 1],
+// 构造一个模拟分类（index 是名单里的序号，从 0 起；id 同样从 MOCK_ID_BASE 起）
+const buildMockCategory = (index: number): Category => ({
+  id: MOCK_ID_BASE + index,
+  name: MOCK_CATEGORY_NAMES[index],
   icon: 'bookmark',
-  sort_order: 20 - id
+  sort_order: 20 - (index + 1)
 })
 
 // 构造指定变体的模拟数据：full=20 个分类 150 颗星球、small=1 分类 1 星球、empty=全空
@@ -103,8 +108,8 @@ export const buildMockData = (
 
   if (variant === 'small') {
     return {
-      categories: [buildMockCategory(1)],
-      websites: [buildMockWebsite(0, 1)]
+      categories: [buildMockCategory(0)],
+      websites: [buildMockWebsite(0, MOCK_ID_BASE)]
     }
   }
 
@@ -113,7 +118,7 @@ export const buildMockData = (
   let i = 0 // 全局序号，跨分类连续编号
 
   MOCK_CATEGORY_COUNTS.forEach((count, index) => {
-    const categoryId = index + 1
+    const categoryId = MOCK_ID_BASE + index
     categories.push(buildMockCategory(categoryId))
     for (let n = 0; n < count; n++) {
       websites.push(buildMockWebsite(i, categoryId))
