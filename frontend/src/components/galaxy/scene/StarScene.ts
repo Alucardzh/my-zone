@@ -3,7 +3,17 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, PLANET_STATUS, RENDER, type PlanetStatusVisual } from '../settings'
+import {
+  CAMERA,
+  DILATION,
+  LABELS,
+  LAYOUT,
+  ORBIT,
+  PICKING,
+  PLANET_STATUS,
+  RENDER,
+  type PlanetStatusVisual
+} from '../settings'
 import { accentForCategory } from '../accents'
 import { backgroundScaleFor } from '../core/backgroundScale'
 import { vec3, type Vec3 } from '../core/vec'
@@ -19,6 +29,7 @@ import {
   type OrbitSlot
 } from '../core/clusterOrbits'
 import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
+import { cameraReachFor, focusDistanceFor, overviewDistanceFor } from '../core/framing'
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
@@ -994,10 +1005,9 @@ export class StarScene {
     }
   }
 
-  /** 全景距离：站在这里，全图包围球恰好占满较小的那个视场角，再留一圈 overviewPadding */
+  /** 全景距离：站在这里，全图包围球恰好占满较小的那个视场角，再留一圈 overviewPadding（公式见 core/framing.ts） */
   overviewDistance(): number {
-    const { fovV, fovH } = this.lens()
-    return (this.mapRadius / Math.sin(Math.min(fovV, fovH) / 2)) * CAMERA.overviewPadding
+    return overviewDistanceFor(this.mapRadius, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect)
   }
 
   /** 镜头的活动范围：全景距离与全图包围球半径 */
@@ -1088,7 +1098,7 @@ export class StarScene {
   /** 主星：原点处的暖白色发光球加一圈小光晕；几何体用共享的单位球，半径靠缩放 */
   private createHomeStar(): void {
     // 不受灯光影响，自己发亮；也不受雾影响——全景距离有两百多，受雾的话主星会被雾色盖住将近一半，
-    // 就不是「小而亮」的中心参照了（航线、星团、星球照常受雾影响）
+    // 就不是「小而亮」的中心参照了（航线、星球、光晕精灵照旧受雾影响；星团核心与航线微粒同样不受雾，见 routeParticles.ts）
     const material = new THREE.MeshBasicMaterial({ color: RENDER.homeStarColor, fog: false })
     this.disposables.push(material)
     this.homeStarMaterial = material
@@ -1188,7 +1198,7 @@ export class StarScene {
     mesh.rotation.x = 0.35
     group.add(mesh)
 
-    // 大气边缘光：套在星球外面、只画背面的一层网格，菲涅尔着色（着色器在 atmosphere.ts）。
+    // 大气边缘光：套在星球外面、只画背面的一层网格，按法线朝向镜头程度的幂着色（着色器与公式在 atmosphere.ts）。
     // 几何体共享星球的球体，材质每颗一份：颜色要跟着状态色过渡
     const atmosphereMaterial = createAtmosphereMaterial(visual.color, this.disposables)
     const atmosphere = new THREE.Mesh(this.shared.planetGeometry, atmosphereMaterial)
@@ -1322,19 +1332,13 @@ export class StarScene {
     this.homeStarHaloMaterial = null
   }
 
-  /** 垂直与水平视场角（弧度） */
-  private lens(): { fovV: number; fovH: number } {
-    const fovV = THREE.MathUtils.degToRad(this.camera.fov)
-    return { fovV, fovH: 2 * Math.atan(Math.tan(fovV / 2) * this.camera.aspect) }
-  }
-
   /**
    * 镜头离星图中心最远够得到的距离：停在全景的最远处（全景距离 × maxDistanceFactor），
    * 目标点又挪到最远（包围球半径 × targetLimit）。背景按它放大（见 core/backgroundScale.ts）——
-   * 最近的一层星空要放在这之外。
+   * 最近的一层星空要放在这之外。公式在 core/framing.ts 的 cameraReachFor
    */
   private cameraReach(): number {
-    return this.overviewDistance() * CAMERA.maxDistanceFactor + this.mapRadius * CAMERA.targetLimit
+    return cameraReachFor(this.bounds())
   }
 
   /**
@@ -1354,11 +1358,11 @@ export class StarScene {
 
   /**
    * 聚焦某个星团时的镜头距离（公式值，没按镜头能到的范围钳制）：星团占满视口较短一边的 focusFill。
-   * focusView 与 screenPoints 里轨道盘半径的封顶共用，封顶才恰好等于聚焦时轨道盘在屏幕上的半径
+   * focusView 与 screenPoints 里轨道盘半径的封顶共用，封顶才恰好等于聚焦时轨道盘在屏幕上的半径。
+   * 公式在 core/framing.ts 的 focusDistanceFor
    */
   private focusDistance(cluster: ClusterNode): number {
-    const { fovV, fovH } = this.lens()
-    return cluster.radius / (CAMERA.focusFill * Math.min(Math.tan(fovV / 2), Math.tan(fovH / 2)))
+    return focusDistanceFor(cluster.radius, THREE.MathUtils.degToRad(this.camera.fov), this.camera.aspect)
   }
 
   /** 保证镜头矩阵是最新的：渲染之外做投影或拾取之前先同步一次（Camera.updateMatrixWorld 会一并更新 matrixWorldInverse） */
@@ -1412,8 +1416,8 @@ export class StarScene {
    *   以及 setLabelBlocks 记下的 HUD 面板矩形。
    * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
    * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出。
-   * - 优先级：悬停的取 hoverPriority；其余是 折算热度 × heatWeight − 锚点到画面中心的像素距离。
-   *   热度是 setData 那一刻折算好的，存在节点上。
+   * - 优先级是 折算热度 × heatWeight − 锚点到画面中心的像素距离；热度是 setData 那一刻折算好的，存在节点上。
+   *   悬停着的标注是 forced，排在所有候选的最前面，不靠优先级。
    */
   private updateLabels(dt: number): void {
     const layer = this.labelLayer
@@ -1445,7 +1449,7 @@ export class StarScene {
         frame.key = cluster.labelKey
         frame.x = screen.x
         frame.y = screen.y + corePx + LABELS.anchorGapPx
-        frame.priority = this.labelPriority(hovered, cluster.heat, frame.x, frame.y)
+        frame.priority = this.labelPriority(cluster.heat, frame.x, frame.y)
         frame.baseOpacity = 1
         frame.forced = hovered
         frame.highlight = hovered
@@ -1477,7 +1481,7 @@ export class StarScene {
       frame.key = node.labelKey
       frame.x = screen.x
       frame.y = screen.y + screen.radius + LABELS.leaderPx
-      frame.priority = this.labelPriority(hovered, node.heat, frame.x, frame.y)
+      frame.priority = this.labelPriority(node.heat, frame.x, frame.y)
       frame.baseOpacity = iconOpacityFor(cluster.proximity)
       frame.forced = hovered
       frame.highlight = hovered
@@ -1494,9 +1498,8 @@ export class StarScene {
     layer.update(frames, obstacles, this.labelViewport, dt)
   }
 
-  /** 标注的排布优先级：悬停的取 LABELS.hoverPriority；其余是 折算热度 × heatWeight − 锚点到画面中心的像素距离 */
-  private labelPriority(hovered: boolean, heat: number, x: number, y: number): number {
-    if (hovered) return LABELS.hoverPriority
+  /** 标注的排布优先级：折算热度 × heatWeight − 锚点到画面中心的像素距离 */
+  private labelPriority(heat: number, x: number, y: number): number {
     return heat * LABELS.heatWeight - Math.hypot(x - this.width / 2, y - this.height / 2)
   }
 
@@ -1522,7 +1525,7 @@ export class StarScene {
 
   /** 视图深度为 depth 的地方，单位世界长度在屏幕上的像素数（CSS 像素）；投影与轨道盘半径的封顶共用 */
   private pixelsPerUnit(depth: number): number {
-    // 直接按 camera.fov 算，不走 lens()：那条路每次多算一个这里用不到的 fovH、还要分配一个对象，
+    // 只算垂直视场角，不走 core/framing.ts：那条路每次多算一个这里用不到的水平视场角，
     // 而 screenPoints() 每次要调「星球数 + 采样点数 × 星团数」遍
     const fovV = THREE.MathUtils.degToRad(this.camera.fov)
     return this.height / 2 / (Math.tan(fovV / 2) * Math.max(depth, 1e-6))

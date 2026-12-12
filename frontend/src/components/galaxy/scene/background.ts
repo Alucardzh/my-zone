@@ -1,7 +1,7 @@
 // 星图背景：三层星空、远处的星云、星图中心附近的尘埃，给画面加纵深（视差、推进时的速度感）。
 // 只管好看：不参与布局、拾取与标注。星点 / 星云 / 尘埃的位置、大小、颜色全部按序号用 hashUnit
 // 确定性地生成——同样的设置永远得到同一片星空，不用随机数。
-// 材质一律不吃雾：雾按镜头距离的平方衰减，镜头在全景时半径 520 的那一层平均只剩约 6%，
+// 材质一律不吃雾：雾因子是 exp(−(雾密度 × 镜头距离)²)，越远衰减得越快，镜头在全景时半径 520 的那一层平均只剩约 6%，
 // 再远的两层接近 0，开着雾等于白做。
 // 整个背景是一个组：镜头够得到的距离变了（setCameraReach）就整组按比例放大，
 // 最近的一层星空总在镜头够不着的地方。
@@ -92,7 +92,7 @@ function createPointCloud(
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  // 点大小是画布像素，不随距离变化
+  // 点大小是 CSS 像素（渲染时由 three 乘上像素比），不随距离变化
   const material = new THREE.PointsMaterial({
     size: sizePx,
     sizeAttenuation: false,

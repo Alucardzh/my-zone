@@ -59,5 +59,6 @@ describe('smoothToward', () => {
     expect(smoothToward(1, 0, 1000, 0.15)).toBeCloseTo(0, 9)
     expect(smoothToward(1, 0, 1000, 0.15)).toBeGreaterThanOrEqual(0)
   })
+  it('dt 为 +Infinity 时一帧落到 target', () => expect(smoothToward(0.2, 1, Infinity, 0.15)).toBe(1))
   it('已经在目标上时保持不变', () => expect(smoothToward(1, 1, 0.016, 0.15)).toBe(1))
 })

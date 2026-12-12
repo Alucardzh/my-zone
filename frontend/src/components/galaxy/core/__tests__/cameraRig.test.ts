@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { CameraRig, sameView } from '../cameraRig'
 import { CAMERA } from '../../settings'
-import { vec3, vecLength } from '../vec'
+import { vec3, vecDot, vecLength, vecNormalize, type Vec3 } from '../vec'
 
 const BOUNDS = { overviewDistance: 200, mapRadius: 100 }
 const HOME = { target: vec3(0, 0, 0), azimuth: 0, polar: Math.PI / 2, distance: 200 }
@@ -240,5 +240,69 @@ describe('sameView', () => {
     expect(sameView(a, { ...a, target: vec3(1, 0, 0) })).toBe(false)
     expect(sameView(a, { ...a, azimuth: a.azimuth + 0.01 })).toBe(false)
     expect(sameView(a, { ...a, polar: a.polar + 0.01 })).toBe(false)
+  })
+})
+
+describe('pan / zoom 的屏幕右、上方向（离开赤道的三个视角）', () => {
+  // 默认视角（方位角 −35°、极角 62°）在这一组里；极角 8° 接近正上方、150° 在南半球，方位角 −166° 在背面
+  const VIEWS = [
+    { name: '默认视角（−35°, 62°）', azimuth: (-35 * Math.PI) / 180, polar: (62 * Math.PI) / 180 },
+    { name: '接近正上方（132°, 8°）', azimuth: (132 * Math.PI) / 180, polar: (8 * Math.PI) / 180 },
+    { name: '南半球背面（−166°, 150°）', azimuth: (-166 * Math.PI) / 180, polar: (150 * Math.PI) / 180 }
+  ]
+  const cross = (a: Vec3, b: Vec3): Vec3 => vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+  /**
+   * 不依赖 CameraRig 的内部实现、在这里独立算的屏幕右、上方向：
+   * 镜头停在「目标点 + 距离 × 方向」上（方向由球坐标给出，见 spherical.ts），前向是 −方向；
+   * 屏幕右 = 前向 × 世界 +Y，屏幕上 = 右 × 前向（与 three 的 lookAt 同一个右手系）
+   */
+  const screenAxes = (view: { azimuth: number; polar: number }) => {
+    const sinPolar = Math.sin(view.polar)
+    const forward = vec3(-sinPolar * Math.cos(view.azimuth), -Math.cos(view.polar), -sinPolar * Math.sin(view.azimuth))
+    const right = vecNormalize(cross(forward, vec3(0, 1, 0)))
+    return { right, up: cross(right, forward) }
+  }
+  const cameraAt = (view: { azimuth: number; polar: number }): CameraRig => {
+    const rig = new CameraRig(BOUNDS)
+    rig.jumpTo({ target: vec3(0, 0, 0), azimuth: view.azimuth, polar: view.polar, distance: 200 })
+    return rig
+  }
+
+  it.each(VIEWS)('$name：pan(0, 100) 的位移沿屏幕上方向、长度 = 100 × 距离 × panFactor', view => {
+    const { right, up } = screenAxes(view)
+    const step = 100 * 200 * CAMERA.panFactor
+    const moved = cameraAt(view)
+    moved.pan(0, 100)
+    const target = moved.goal().target
+    expect(vecDot(target, right)).toBeCloseTo(0, 9)
+    expect(vecDot(target, up)).toBeCloseTo(step, 9)
+    expect(vecLength(target)).toBeCloseTo(step, 9)
+  })
+
+  it.each(VIEWS)('$name：pan(100, 0) 的位移沿屏幕左方向（画面跟手向右）、长度 = 100 × 距离 × panFactor', view => {
+    const { right, up } = screenAxes(view)
+    const step = 100 * 200 * CAMERA.panFactor
+    const moved = cameraAt(view)
+    moved.pan(100, 0)
+    const target = moved.goal().target
+    expect(vecDot(target, up)).toBeCloseTo(0, 9)
+    expect(vecDot(target, right)).toBeCloseTo(-step, 9)
+    expect(vecLength(target)).toBeCloseTo(step, 9)
+  })
+
+  it.each(VIEWS)('$name：朝指针缩放时目标点朝指针所在的屏幕方向推进', view => {
+    const { right, up } = screenAxes(view)
+    const aspect = 1.5
+    const moved = cameraAt(view)
+    moved.setLens(Math.PI / 4, aspect)
+    moved.zoom(0.5, 0.4, -0.3)
+    const target = moved.goal().target
+    // 指针在 NDC (0.4, −0.3)：离画面中心横向 0.4 × 半宽、纵向 0.3 × 半高（向下）；
+    // 距离减半，目标点朝那一点走完剩余的一半
+    const halfH = 200 * Math.tan(Math.PI / 8)
+    const halfW = halfH * aspect
+    expect(vecDot(target, right)).toBeCloseTo(0.4 * halfW * 0.5, 9)
+    expect(vecDot(target, up)).toBeCloseTo(-0.3 * halfH * 0.5, 9)
+    expect(vecLength(target)).toBeCloseTo(Math.hypot(0.4 * halfW, 0.3 * halfH) * 0.5, 9)
   })
 })

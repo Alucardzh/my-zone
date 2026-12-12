@@ -5,7 +5,7 @@ const P = (id: number, x: number, y: number, radius = 6, depth = 50): PlanetScre
 const C = (id: number, x: number, y: number, radius: number, depth = 100): ClusterScreen => ({ id, x, y, radius, depth })
 
 describe('pickAt', () => {
-  it('很小的星球也有 16 像素的可点半径', () => {
+  it('没给 minRadius 的星球按缺省下限 planetMinPx（16 像素）判命中：14 像素处命中、18 像素处不命中', () => {
     expect(pickAt(14, 0, [P(1, 0, 0, 2)], [])).toEqual({ kind: 'planet', id: 1 })
     expect(pickAt(18, 0, [P(1, 0, 0, 2)], [])).toBeNull()
   })
@@ -19,8 +19,10 @@ describe('pickAt', () => {
     expect(pickAt(19, 0, [], [C(3, 0, 0, 2)])).toEqual({ kind: 'cluster', id: 3 })
     expect(pickAt(20, 0, [], [C(3, 0, 0, 2)])).toEqual({ kind: 'cluster', id: 3 })
   })
-  it('星球优先于它所在的星团', () =>
-    expect(pickAt(5, 0, [P(7, 0, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 }))
+  it('指针在轨道盘内、离核心 20 像素外，但按在星球的可点半径里：点中星球（没有这颗星球时点中的是星团）', () => {
+    expect(pickAt(30, 0, [P(7, 20, 0)], [C(3, 0, 0, 80)])).toEqual({ kind: 'planet', id: 7 })
+    expect(pickAt(30, 0, [], [C(3, 0, 0, 80)])).toEqual({ kind: 'cluster', id: 3 })
+  })
   it('带 minRadius 的星球按它当下限：命中半径 = max(渲染半径 × 系数 + 余量, minRadius)', () => {
     // 3.86 × 1.25 + 4 = 8.825，大于下限 8：8 处命中、9 处不命中（下限仍是缺省的 16 的话 9 处也命中）
     const planet = { ...P(1, 0, 0, 3.86), minRadius: 8 }

@@ -2,11 +2,11 @@
 
 import { ConnectionStatus } from '@/types'
 
-// 热度半衰期（天）：距上次点击每经过这么长时间，热度衰减为原来的一半
-export const HEAT_HALF_LIFE_DAYS = 30
+// 热度常量：半衰期以天为单位
+export const HEAT_HALF_LIFE_DAYS = 30 // 热度半衰期（天）：距上次点击每经过这么长时间，热度衰减为原来的一半
 
 // 星图布局常量：星球尺寸、星团内环/环距/容量、核心与展开程度、
-// 星团间排布与重叠消解的迭代参数、星图包围球半径的下限（后续任务逐项启用）
+// 星团间排布与重叠消解的迭代参数、星图包围球半径的下限与空星团的占位半径
 export const LAYOUT = {
   planetRadius: 0.92,
   ringBase: 3.7,
@@ -32,7 +32,9 @@ export const LAYOUT = {
 
 // 渲染参数：主星、航线与拖拽落点高亮的颜色 / 尺寸 / 不透明度，以及辉光、光照、大气、航线微粒与背景。
 // 颜色为十六进制 RGB；带 Scale 的项是倍数（无单位），带 Opacity 的项是不透明度（0–1），
-// 带 Px 的项是像素（画布像素：点大小不随镜头距离变化，也不随设备的像素比放大）
+// 带 Px 的项是像素，本文件里一律是 CSS 像素（PICKING、LABELS、CAMERA 里的也是）：
+// 点大小（routeParticleSizePx、starLayerSizesPx、dustSizePx）不随镜头距离变化，渲染时由 three 乘上像素比换算成画布像素，
+// 所以在屏幕上的大小不随设备的像素比放大。「画布像素」只在 pixelRatioMax 的定义里出现（画布像素 = CSS 像素 × 像素比）
 export const RENDER = {
   homeStarColor: 0xfff1d6, // 主星的颜色（暖白色），球体与光晕共用
   homeStarHaloScale: 4, // 主星光晕精灵的边长 = 主星半径（LAYOUT.homeStarRadius）× 该倍数；设计上主星要小而亮，光晕不能盖住最近的星团
@@ -49,7 +51,7 @@ export const RENDER = {
   bloomStrength: 0.9, // 辉光强度（无单位）
   bloomRadius: 0.6, // 辉光半径（0–1）
   bloomThreshold: 0.4, // 辉光门槛：线性亮度（0–1）超过它的像素才晕开。取 0.4 是为了让 8 种主色的星团核心都过得了门槛——最暗的主色线性亮度只有约 0.34
-  fogDensity: 0.0035, // 雾密度（1 / 世界长度）：FogExp2 按镜头距离的平方衰减。背景（星空、星云、尘埃）不吃雾；发光体（主星、星团核心、航线微粒）也不吃雾——否则全景下雾吃掉一半亮度，冷色核心永远过不了辉光门槛。星球、航线、光晕精灵照旧吃雾
+  fogDensity: 0.0035, // 雾密度（1 / 世界长度）：FogExp2 的雾因子是 exp(−(密度 × 镜头距离)²)，越远衰减得越快（不是按距离的平方反比）。背景（星空、星云、尘埃）不吃雾；发光体（主星、星团核心、航线微粒）也不吃雾——否则全景下雾吃掉一半亮度，冷色核心永远过不了辉光门槛。星球、航线、光晕精灵照旧吃雾
 
   // —— 光照：主星处一个点光源（颜色就取上面主星的 homeStarColor），加一点环境光 ——
   starLightIntensity: 2.2, // 点光源的强度：不随距离衰减，远近星团的星球一样亮
@@ -80,7 +82,7 @@ export const RENDER = {
   routeParticleBrightnessMax: 1.4, // 最热的航线上微粒的亮度：星团主色 × 该系数。取 1.4 是为了让冷色主色的微粒也过得了辉光门槛：约 0.34 × 1.4 = 0.48 > 0.4（微粒不吃雾，全景里也成立）
 
   // —— 背景：三层星空、星云、尘埃。全部确定性生成，材质不吃雾 ——
-  // 镜头离星图中心最远约 490（全景距离 × 1.6 + 包围球半径 × 1.3），最近的一层要放在镜头够不着的地方：
+  // 镜头离星图中心最远约 490（全景距离 × 1.6 + 包围球半径 × 1.3，公式见 core/framing.ts 的 cameraReachFor），最近的一层要放在镜头够不着的地方：
   // 镜头穿过去之后，朝星图看的那一侧就没有近层星星了。星图更大（或画面更窄）时镜头退得更远，
   // 整片背景按比例放大（backgroundReachMargin，见 core/backgroundScale.ts）。
   // 下面五个按层排列的数组必须一样长
@@ -201,7 +203,7 @@ export const PICKING = {
 }
 
 // 标注常量：候选门槛、避让参数、字号与排布优先级。
-// 单位：anchorGapPx / leaderPx / obstaclePlanetPx / maxWidthPx / clusterFontPx / planetFontPx 为像素，
+// 单位：anchorGapPx / leaderPx / padding / obstaclePlanetPx / maxWidthPx / clusterFontPx / planetFontPx 为 CSS 像素，
 // fadeRate 为 1/秒，letterSpacing 为 em（相对字号）；其余无单位
 export const LABELS = {
   planetCandidateProximity: 0.3, // 星球标注成为候选所需的接近度门槛（0–1）
@@ -214,6 +216,6 @@ export const LABELS = {
   clusterFontPx: 12, // 星团标注的字号（像素）
   planetFontPx: 11, // 星球标注的字号（像素）
   letterSpacing: '0.08em', // 标注的字间距（em，相对字号）
-  hoverPriority: 1000, // 悬停着的标注的优先级（无单位）；悬停的标注同时是 forced，不参与避让
+
   heatWeight: 1e6, // 优先级里折算热度的权重：每 1 点折算热度折合的像素数（无单位）
 }

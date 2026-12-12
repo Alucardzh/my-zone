@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { RENDER } from '../../settings'
 import { backgroundScaleFor } from '../backgroundScale'
+import { cameraReachFor } from '../framing'
 
 describe('backgroundScaleFor', () => {
   it('镜头够得到的距离（连同余量）不超过最近一层的半径时不放大', () => {
@@ -28,7 +29,8 @@ describe('backgroundScaleFor', () => {
     expect(backgroundScaleFor(700, -5, 1.2)).toBe(1)
   })
   it('默认数据（镜头最远离星图中心约 490）下只略微放大，第一层仍在镜头够不着的地方', () => {
-    const reach = 236 * 1.6 + 86 * 1.3
+    // 全景距离约 236、包围球半径约 86 是控制者在默认数据上量到的
+    const reach = cameraReachFor({ overviewDistance: 236, mapRadius: 86 })
     const scale = backgroundScaleFor(reach, RENDER.starLayerRadii[0], RENDER.backgroundReachMargin)
     expect(scale).toBeGreaterThan(1)
     expect(scale).toBeLessThan(1.2)

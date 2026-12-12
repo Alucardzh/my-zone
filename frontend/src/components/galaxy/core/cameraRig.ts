@@ -306,8 +306,8 @@ export class CameraRig {
 
   /** 每帧调用：飞行中当前值取缓动路径上的值；否则先推进松手后的余势，再向目标值平滑逼近 */
   update(dt: number): void {
-    // dt ≤ 0（同一时间戳的两帧）时什么都不做：拖动增量留到下一帧一起结算
-    if (dt <= 0) return
+    // dt ≤ 0（同一时间戳的两帧）或为 NaN 时什么都不做：拖动增量留到下一帧一起结算（与 dilation 的 smoothToward 同一口径）
+    if (!(dt > 0)) return
 
     const flight = this.flight
     if (flight !== null) {

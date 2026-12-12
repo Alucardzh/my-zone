@@ -51,7 +51,7 @@ export function pickAt(
   planets: PlanetScreen[],
   clusters: ClusterScreen[],
 ): Pick {
-  // 星球与星团核心都算候选，取离指针屏幕距离最近的；距离并列时星球优先（它画在核心前面），都是星球时取 depth 小的
+  // 星球与星团核心都算候选，取离指针屏幕距离最近的。先遍历星球：都是星球时距离并列取 depth 小的（更靠前）
   let best: { kind: 'planet' | 'cluster'; id: number } | null = null
   let bestDist = Infinity
   let bestDepth = Infinity
@@ -61,7 +61,7 @@ export function pickAt(
     if (d > hitRadius) {
       continue
     }
-    if (best === null || d < bestDist || (d === bestDist && (best.kind === 'cluster' || p.depth < bestDepth))) {
+    if (best === null || d < bestDist || (d === bestDist && p.depth < bestDepth)) {
       best = { kind: 'planet', id: p.id }
       bestDist = d
       bestDepth = p.depth
@@ -72,6 +72,7 @@ export function pickAt(
     if (d > PICKING.clusterCorePx) {
       continue
     }
+    // 要严格更近才替换：星球与核心离指针一样近时留下星球（它画在核心前面）——「并列时星球优先」是在这一行实现的
     if (best === null || d < bestDist) {
       best = { kind: 'cluster', id: c.id }
       bestDist = d
@@ -106,7 +107,7 @@ export interface PressedTarget {
 /**
  * 判定按下-松开是否构成一次点击。
  * 指针位移按 pressed.pointer（按下时的指针位置）算，而不是按目标中心算——
- * 贴近时可点半径至少 planetMinPx 像素，而阈值只有 dragThresholdPx 像素，
+ * 贴近时星球的可点半径至少 planetMinPx 像素（远离时也有 planetMinFarPx），而阈值只有 dragThresholdPx 像素，
  * 按目标中心算会让偏离中心较远的原地点击全部作废。
  * 指针位移或目标位移超过阈值、没有按下记录、目标已不存在，都返回 null。
  */
