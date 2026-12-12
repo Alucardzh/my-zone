@@ -126,7 +126,7 @@ import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
 import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
-import { CameraRig } from './core/cameraRig'
+import { CameraRig, sameView } from './core/cameraRig'
 import { CAMERA, PICKING } from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
@@ -276,15 +276,21 @@ let gestureOver = false
 let dropClusterId: number | null = null
 
 // 重建场景后的镜头规则（保留用户的镜头意图）：
-// 1. 重建之前停在全景上 → 飞到新的全景（空星图里新建第一个分类时，镜头才不会贴在它上面）；
-// 2. 聚焦中的星团还在 → 飞到它的位置；
-// 3. 其余情况镜头保持不动，只靠每帧的 setBounds 把目标距离收进新的范围。
+// 1. 重建之前停在全景上 → 飞到新的全景（空星图里新建第一个分类时，镜头才不会贴在它上面）。
+//    「停在全景上」指镜头的目标值与默认全景视角逐项相等（CameraRig.isAtOverview）：
+//    滚轮缩放或平移过的全景不算，那已经是用户挪过的镜头；
+// 2. 聚焦中的星团还在，且它的规范聚焦状态（scene.focusView 给出的那个）因这次重建变了 → 飞到新的规范聚焦状态；
+//    没变就不动镜头——用户环绕、缩放过之后再改个名字，镜头不会飞回默认的聚焦视角；
+// 3. 聚焦中的星团没了 → 清掉聚焦状态，镜头飞回全景（见下面）；
+// 4. 其余情况镜头保持不动，只靠每帧的 setBounds 把目标距离收进新的范围。
 // 首次构建时镜头状态机按当时的星图范围创建，镜头直接就位。
 const rebuild = () => {
   if (!scene) return
 
-  // 「是不是停在全景上」要拿重建前的全景状态来比，所以在重建场景之前先记下来
+  // 两样都要拿重建之前的状态来比，所以在重建场景之前先记下来
   const wasOverview = rig?.isAtOverview() ?? false
+  // 聚焦星团重建前的规范聚焦状态；没聚焦、或聚焦的星团不在场景里时，它就是全景状态
+  const focusBefore = scene.focusView(uiStore.focusedCategoryId)
 
   scene.setData(buildSceneData())
   scene.setDimmed(searchKeepIds())
@@ -304,8 +310,12 @@ const rebuild = () => {
     scene.rig = rig
     rig.setLens((scene.camera.fov * Math.PI) / 180, scene.camera.aspect)
     rig.jumpTo(view.state)
-  } else if (view.clusterId !== null || wasOverview) {
-    // 聚焦的星团还在：飞到它那里；之前停在全景：此时 view.state 就是新的全景
+  } else if (view.clusterId !== null) {
+    // 聚焦的星团还在：它的规范聚焦状态因这次重建变了（星团半径变了、它在星图里的位置挪了之类）才飞过去；
+    // 没变就不动镜头
+    if (!sameView(focusBefore.state, view.state)) rig.flyTo(view.state)
+  } else if (wasOverview) {
+    // 之前停在全景上：飞到新的全景（此时 view.state 就是新的全景——没聚焦，或聚焦的星团已经不在）
     rig.flyTo(view.state)
   }
   // 其余情况不在这里动镜头：目标距离由每帧的 setBounds 收进新的范围
@@ -1006,9 +1016,21 @@ onMounted(() => {
   window.addEventListener('blur', cancelAllPointers)
   document.addEventListener('visibilitychange', onVisibilityChange)
 
-  // 尺寸变了，HUD 面板在画布里的位置也跟着变：等这一轮布局落定（nextTick）再量
+  // 尺寸变了，HUD 面板在画布里的位置也跟着变：等这一轮布局落定（nextTick）再量。
+  // 宽高比变了，全景距离与聚焦距离都跟着变，镜头要重新取景：
+  // - 聚焦中、聚焦的星团还在、镜头正停在规范聚焦状态上（用户没环绕、缩放过）：直接跳到新的规范聚焦状态。
+  //   「是不是停在规范聚焦状态上」必须在 resize 之前判断——之后场景按新的宽高比算，取到的已经是新的规范状态。
+  //   用 jumpTo 不用 flyTo：flyTo 是固定时长的缓动，每次调用都从当前位置重新起飞，拖动窗口时镜头会停在原地；
+  // - 停在全景上：下一帧 animate 里的 setBounds 会把目标距离换成新的全景距离，镜头平滑跟过去；
+  // - 镜头被用户挪开过：不动它
   resizeObserver = new ResizeObserver(() => {
+    const focusId = uiStore.focusedCategoryId
+    const view = focusId !== null ? created.focusView(focusId) : null
+    // 聚焦的星团不在（或被隐藏）时 focusView 给的是全景状态，不算停在规范聚焦状态上
+    const atFocusView = rig !== null && view !== null && view.clusterId !== null && sameView(rig.goal(), view.state)
+
     created.resize(root.clientWidth, root.clientHeight)
+    if (rig && focusId !== null && atFocusView) rig.jumpTo(created.focusView(focusId).state)
     void nextTick(measureLabelBlocks)
   })
   resizeObserver.observe(root)

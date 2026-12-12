@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { CameraRig } from '../cameraRig'
+import { CameraRig, sameView } from '../cameraRig'
 import { CAMERA } from '../../settings'
 import { vec3, vecLength } from '../vec'
 
@@ -76,6 +76,49 @@ describe('CameraRig', () => {
     rig.setBounds({ overviewDistance: 100, mapRadius: 100 })
     expect(rig.current().distance).toBeCloseTo(200 * CAMERA.maxDistanceFactor)
     expect(rig.goal().distance).toBeCloseTo(100 * CAMERA.maxDistanceFactor)
+  })
+  it('停在全景上改范围：目标距离换成新的全景距离，仍认得停在全景上，镜头平滑跟过去', () => {
+    const rig = new CameraRig(BOUNDS)
+    rig.setBounds({ overviewDistance: 400, mapRadius: 100 })
+    expect(rig.goal().distance).toBeCloseTo(400, 9)
+    expect(rig.isAtOverview()).toBe(true)
+    // 方位角、极角与目标点原样不动
+    const overview = rig.overviewState()
+    expect(rig.goal().azimuth).toBe(overview.azimuth)
+    expect(rig.goal().polar).toBe(overview.polar)
+    expect(rig.goal().target).toEqual(overview.target)
+    run(rig, 2)
+    expect(rig.current().distance).toBeCloseTo(400, 3)
+  })
+  it('不在全景上改范围：只把目标距离收进新范围，滚轮缩放或平移过的全景不会被拉回全景', () => {
+    const zoomed = new CameraRig(BOUNDS)
+    zoomed.zoom(0.75)
+    zoomed.setBounds({ overviewDistance: 400, mapRadius: 100 })
+    expect(zoomed.goal().distance).toBeCloseTo(150, 6)
+    expect(zoomed.isAtOverview()).toBe(false)
+    const panned = new CameraRig(BOUNDS)
+    panned.pan(10, 0)
+    const target = panned.goal().target
+    panned.setBounds({ overviewDistance: 400, mapRadius: 100 })
+    expect(panned.goal().target).toEqual(target)
+    expect(panned.goal().distance).toBeCloseTo(200, 9)
+    expect(panned.isAtOverview()).toBe(false)
+    // 距离超出新范围时照旧收进来（放大到 300，新范围的最远是 100 × 1.6）
+    const far = new CameraRig(BOUNDS)
+    far.zoom(1.5); far.setBounds({ overviewDistance: 100, mapRadius: 100 })
+    expect(far.goal().distance).toBeCloseTo(100 * CAMERA.maxDistanceFactor, 9)
+  })
+  it('飞向全景的途中范围变了：飞行不中断，飞完停在新全景上', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo({ ...HOME, distance: 50 })
+    rig.flyTo(rig.overviewState()); run(rig, 0.5)
+    expect(rig.isFlying()).toBe(true)
+    rig.setBounds({ overviewDistance: 400, mapRadius: 100 })
+    expect(rig.goal().distance).toBeCloseTo(400, 9)
+    expect(rig.isFlying()).toBe(true)
+    run(rig, CAMERA.flightSeconds + 0.1)
+    expect(rig.isFlying()).toBe(false)
+    expect(rig.current().distance).toBeCloseTo(400, 5)
+    expect(rig.isAtOverview()).toBe(true)
   })
   it('传入的目标点事后被改，不影响镜头的目标值', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
@@ -182,5 +225,20 @@ describe('CameraRig', () => {
     const d = rig.current().distance
     run(rig, 2)
     expect(rig.current().distance).toBeGreaterThan(d - 1e-6)
+  })
+})
+
+describe('sameView', () => {
+  it('目标点、距离、朝向逐项相等就是同一个视角；方位角差 2π 的整数倍也算', () => {
+    const a = new CameraRig(BOUNDS).overviewState()
+    expect(sameView(a, { ...a })).toBe(true)
+    expect(sameView(a, { ...a, azimuth: a.azimuth + 4 * Math.PI })).toBe(true)
+  })
+  it('缩放、平移、环绕过之后都不是同一个视角', () => {
+    const a = new CameraRig(BOUNDS).overviewState()
+    expect(sameView(a, { ...a, distance: a.distance + 1 })).toBe(false)
+    expect(sameView(a, { ...a, target: vec3(1, 0, 0) })).toBe(false)
+    expect(sameView(a, { ...a, azimuth: a.azimuth + 0.01 })).toBe(false)
+    expect(sameView(a, { ...a, polar: a.polar + 0.01 })).toBe(false)
   })
 })

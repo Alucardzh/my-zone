@@ -61,8 +61,9 @@ const VIEW_EPSILON = 1e-6
 /**
  * 两个镜头状态是不是同一个视角：目标点与距离逐项相等，朝向按方向向量比较。
  * 不直接比方位角——它可能差 2π 的整数倍（飞行结束时的方位角取路径上连续的那个值，不回卷）。
+ * GalaxyView 用它比较镜头的目标值与规范聚焦状态（窗口宽高比变化后要不要重新取景），以及重建前后的规范聚焦状态。
  */
-const sameView = (a: CameraState, b: CameraState): boolean =>
+export const sameView = (a: CameraState, b: CameraState): boolean =>
   Math.abs(a.target.x - b.target.x) < VIEW_EPSILON &&
   Math.abs(a.target.y - b.target.y) < VIEW_EPSILON &&
   Math.abs(a.target.z - b.target.z) < VIEW_EPSILON &&
@@ -106,11 +107,17 @@ export class CameraRig {
 
   /**
    * 星图范围变化（重建场景、窗口宽高比变化）后调用：只把目标值的距离收进允许范围，其余不动。
+   * 之前停在全景上（isAtOverview）的话，目标距离换成新的全景距离：全景距离随星图大小与宽高比变，
+   * 不换的话窗口一变星图就被裁掉，「停在全景上」这个状态也从此丢失。只动距离，不碰方位角与极角——
+   * 目标值里的方位角不回卷，改写成规范值的话平滑插值会空转整圈。正在飞向全景的途中也适用：
+   * 飞行的终点就是目标值，飞完停在新全景上。
    * 当前值不硬钳——它经平滑自己跟上去，镜头停在最远处、包围球缩小时就不会先跳一下。
    */
   setBounds(bounds: CameraRigBounds): void {
+    const atOverview = this.isAtOverview()
     this.bounds = { ...bounds }
     this.want.distance = this.clampDistance(this.want.distance)
+    if (atOverview) this.want.distance = this.bounds.overviewDistance
   }
 
   /** 镜头视场角（弧度）与画面宽高比：朝指针缩放时换算屏幕上的偏移用 */
@@ -134,7 +141,10 @@ export class CameraRig {
     return overviewStateFor(this.bounds)
   }
 
-  /** 目标值是否就是当前的全景状态（用户没有把镜头从全景挪开）；方位角差 2π 的整数倍也算 */
+  /**
+   * 目标值是否就是当前的默认全景视角：目标点、距离与朝向逐项相等（朝向按方向向量比，方位角差 2π 的整数倍也算）。
+   * 按目标值算，所以正在飞向全景的途中也算。滚轮缩放或平移过的全景不算——那是用户挪过的镜头。
+   */
   isAtOverview(): boolean {
     return sameView(this.want, this.overviewState())
   }
