@@ -927,45 +927,49 @@ const handleDeleteCategory = async (category: Category) => {
 }
 
 // ============ 拖拽落点 ============
-const applyDrop = async (websiteId: number, targetCategoryId: number | null) => {
-  if (targetCategoryId === null) return
+// 每颗星球的提交排成一队：上一次提交还没结束又拖了它一次时，等上一次结束再做这一次——
+// 不并发（两次请求谁后到谁赢），也不丢弃
+const dropQueue = new Map<number, Promise<void>>()
+
+// 提交一次拖放：把 websiteId 挪进 targetCategoryId。不抛出：失败时自己还原、提示、同步
+const commitDrop = async (websiteId: number, targetCategoryId: number): Promise<void> => {
+  // 这颗星球还在不在，按轮到它的时候算（排在它前面的那次提交期间可能被删掉）
   const moved = findWebsite(websiteId)
   if (!moved) return
 
-  const siblings = websitesStore.websites
-    .filter(site => site.category_id === targetCategoryId && site.id !== websiteId)
-    .sort((a, b) => (b.sort_order || 0) - (a.sort_order || 0))
-
-  const ordered = [...siblings, moved]
-  const updates = ordered
-    .map((site, index) => ({
-      id: site.id,
-      sort_order: (ordered.length - index) * 10,
-      category_id: targetCategoryId
-    }))
-    .filter(update => {
-      const current = websitesStore.websites.find(site => site.id === update.id)
-      return !!current && (current.sort_order !== update.sort_order || current.category_id !== update.category_id)
-    })
-
-  if (updates.length === 0) return
-
-  const results = await Promise.allSettled(
-    updates.map(update =>
-      websitesStore.updateWebsite(update.id, {
-        sort_order: update.sort_order,
-        category_id: update.category_id
-      })
-    )
-  )
-
-  const failed = results.filter(result => result.status === 'rejected').length
-  if (failed > 0) {
-    toastStore.error(`${failed} 个星球移动失败`, '请刷新后重试')
-    await websitesStore.fetchWebsites()
-  } else {
-    toastStore.success('星球已移动')
+  // 三维下拖放只指明目标星团：sort_order 只是热度并列时的次序，被拖的这颗排在并列项的最后
+  // （目标星团里其余星球的最小排序号再减 10，一颗都没有时取 10），其余星球的排序号不动。
+  // 所以只给被拖的这一颗发请求，不把整个星团重排一遍
+  let lowest: number | null = null
+  for (const site of websitesStore.websites) {
+    if (site.category_id !== targetCategoryId || site.id === websiteId) continue
+    lowest = lowest === null ? site.sort_order || 0 : Math.min(lowest, site.sort_order || 0)
   }
+  const patch = { category_id: targetCategoryId, sort_order: lowest === null ? 10 : lowest - 10 }
+
+  // 本地先改：下一次重建就把星球放进新星团，松手后不会先弹回原轨道、等请求成功才过去
+  const previous = { category_id: moved.category_id, sort_order: moved.sort_order }
+  Object.assign(moved, patch)
+  try {
+    await websitesStore.updateWebsite(websiteId, patch)
+    toastStore.success('星球已移动')
+  } catch {
+    // 没挪成：把本地的那两个字段还原，再同步一次
+    Object.assign(moved, previous)
+    toastStore.error('星球移动失败', '请刷新后重试')
+    await websitesStore.fetchWebsites()
+  }
+}
+
+const applyDrop = (websiteId: number, targetCategoryId: number | null): void => {
+  if (targetCategoryId === null) return
+  // 接在这颗星球的队尾
+  const turn = (dropQueue.get(websiteId) ?? Promise.resolve()).then(() => commitDrop(websiteId, targetCategoryId))
+  dropQueue.set(websiteId, turn)
+  // 轮到它并做完之后出队；commitDrop 不抛出，turn 不会拒绝
+  void turn.then(() => {
+    if (dropQueue.get(websiteId) === turn) dropQueue.delete(websiteId)
+  })
 }
 
 // ============ 生命周期 ============
