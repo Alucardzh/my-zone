@@ -21,6 +21,7 @@ export const LAYOUT = {
   mapRadiusStep: 14,
   mapMinMargin: 6,
   mapMinRadius: 16, // 星图包围球半径的下限（世界单位）：没有星团时镜头也要退到能看见一颗大小适中的主星——按下限 2.2（主星半径）算，主星会占满整屏
+  emptyClusterRadius: 3, // 空星团的占位半径（世界单位）：一个星团没有星球时也要占位，避免布局计算出现 0
   relaxSpringIterations: 120,
   relaxPolishIterations: 60,
   relaxPush: 0.6,
@@ -116,6 +117,7 @@ export const CAMERA = {
   inertiaKeepPerSecond: 0.02, // 松手后惯性每秒保留的比例（0–1）
   inertiaWindowSeconds: 0.1, // 松手时的角速度按最近这么长时间内的拖动量估算（秒）
   inertiaMaxRadPerSecond: 4, // 松手后余势的角速度上限（弧度/秒）
+  inertiaStopRadPerSecond: 0.02, // 余势的角速度衰减到这个值（弧度/秒）以下就归零：不归零的话目标值会以看不见的速度一直变，镜头永远到不了静止
   pinchMinDistancePx: 8, // 双指距离小于这个值时不缩放（像素）；上一次的距离就在这个值以内时，张开的那一下也不缩放
   pinchStepLimit: 2, // 双指单次缩放比值的上限（无单位）：比值钳在它的倒数与它之间
   panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
@@ -147,6 +149,7 @@ export const DILATION = {
 export const ORBIT = {
   orbitBaseSpeed: 0.32, // 最内环（0 号环）的公转角速度（弧度/秒）；越靠外的环按 orbitRingSlowdown 递减
   orbitRingSlowdown: 0.4, // 每往外一环，分母加上这个数：第 n 环的速度 = orbitBaseSpeed ÷ (1 + n × 该值)
+  ringPhaseOffset: 0.8, // 环间相位偏移（弧度）：相邻两环的起始角度错开这么多，避免上下两环的星球连成一条直线
   bobFrequency: 1.3, // 星球上下浮动的角频率（弧度/秒）
 }
 

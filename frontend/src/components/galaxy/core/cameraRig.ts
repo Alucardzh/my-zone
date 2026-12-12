@@ -7,12 +7,6 @@ import { CAMERA } from '../settings'
 import { vec3, vecAdd, vecLength, vecLerp, vecScale, vecSub, type Vec3 } from './vec'
 import { clampPolar, directionFromSpherical, shortestAngleDelta } from './spherical'
 
-/**
- * 松手后的余势衰减到这个角速度（弧度/秒）以下就归零：
- * 不归零的话目标值会以看不见的速度一直变，镜头永远到不了静止
- */
-const INERTIA_STOP_RAD_PER_SECOND = 0.02
-
 /** 镜头状态：目标点、方位角（弧度）、极角（弧度，从 +Y 量起）、镜头到目标点的距离 */
 export interface CameraState {
   target: Vec3
@@ -353,7 +347,7 @@ export class CameraRig {
   }
 
   /**
-   * 松手后的余势：速度先按「每秒保留 inertiaKeepPerSecond」衰减，降到 INERTIA_STOP_RAD_PER_SECOND 以下归零，
+   * 松手后的余势：速度先按「每秒保留 inertiaKeepPerSecond」衰减，降到 inertiaStopRadPerSecond 以下归零，
    * 再按衰减后的速度推进目标值（先衰减后推进：松手后的第一帧不会按封顶值全速走）。
    * 极角被钳到 8° / 172° 时极角的余势归零
    */
@@ -364,8 +358,8 @@ export class CameraRig {
     const keep = Math.pow(CAMERA.inertiaKeepPerSecond, dt)
     spin.azimuth *= keep
     spin.polar *= keep
-    if (Math.abs(spin.azimuth) < INERTIA_STOP_RAD_PER_SECOND) spin.azimuth = 0
-    if (Math.abs(spin.polar) < INERTIA_STOP_RAD_PER_SECOND) spin.polar = 0
+    if (Math.abs(spin.azimuth) < CAMERA.inertiaStopRadPerSecond) spin.azimuth = 0
+    if (Math.abs(spin.polar) < CAMERA.inertiaStopRadPerSecond) spin.polar = 0
 
     this.want.azimuth += spin.azimuth * dt
     const polar = this.want.polar + spin.polar * dt

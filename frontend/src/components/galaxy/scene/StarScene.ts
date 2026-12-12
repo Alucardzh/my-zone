@@ -7,7 +7,17 @@ import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, RENDER } from '../set
 import { accentForCategory } from '../accents'
 import { backgroundScaleFor } from '../core/backgroundScale'
 import { vec3, type Vec3 } from '../core/vec'
-import { assignOrbits, coreRadius, orbitSpeedFor, packRings, rankPlanets, ringRadius, type OrbitSlot } from '../core/clusterOrbits'
+import {
+  assignOrbits,
+  carryOrbitPhase,
+  coreRadius,
+  orbitSpeedFor,
+  packRings,
+  rankPlanets,
+  ringRadius,
+  type OrbitHistory,
+  type OrbitSlot
+} from '../core/clusterOrbits'
 import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, spreadFor, timeScaleFor } from '../core/dilation'
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
@@ -149,6 +159,16 @@ const statusVisual = (status: ConnectionStatus): StatusVisual => {
   }
 }
 
+/** 重建场景时按星球 id 续上的状态（见 setData）：不续的话它们都归零，星球会跳一下 */
+interface PlanetState {
+  // 上下浮动与闪烁的相位
+  phase: number
+  // 浮动用的局部时钟（秒）
+  bobTime: number
+  // 搜索淡化的当前程度（1 = 不暗，越小越暗）
+  dim: number
+}
+
 interface PlanetNode {
   id: number
   name: string
@@ -166,6 +186,9 @@ interface PlanetNode {
   iconSprite: THREE.Sprite
   // 所在的环（0 = 最内环）。环的基础半径是 ringRadius(ring, 1)，实际半径再乘所在星团的 spread
   ring: number
+  // 建它时所在槽位的基础角（弧度）：重建时按它判断槽位变了没有（core/clusterOrbits.ts 的 carryOrbitPhase）
+  slotAngle: number
+  // 当前的公转角（弧度）：每帧累加；建节点时的初值由 carryOrbitPhase 按 id 续上
   orbitAngle: number
   orbitSpeed: number
   // 悬停锁定的速度倍率：1 = 跟着所在星团的流速，0 = 停住；每帧向目标平滑逼近
@@ -353,8 +376,22 @@ export class StarScene {
   /**
    * 整体重建（先释放旧对象）：主星在原点，每个分类一个星团摆进三维星图（越热的离主星越近），
    * 每个显示着的星团一条航线连到主星。
+   * 星球的状态按 id 续上（公转相位、浮动、淡化程度、两个光环的不透明度）：改名、增删、隐藏分类都会走到这里，
+   * 星球不会整团跳回起始角或闪一下。
    */
   setData(data: SceneData): void {
+    // 旧节点随 clearObjects 就没了，所以在这之前按 id 记下它们的状态。
+    // 公转相位按星团分开记（规则见 core/clusterOrbits.ts 的 carryOrbitPhase）；其余三样跟着星球走
+    const orbitsByCluster = new Map<number, OrbitHistory[]>()
+    const states = new Map<number, PlanetState>()
+    for (const node of this.planets.values()) {
+      const orbit: OrbitHistory = { id: node.id, ring: node.ring, slotAngle: node.slotAngle, orbitAngle: node.orbitAngle }
+      const orbits = orbitsByCluster.get(node.clusterId)
+      if (orbits) orbits.push(orbit)
+      else orbitsByCluster.set(node.clusterId, [orbit])
+      states.set(node.id, { phase: node.phase, bobTime: node.bobTime, dim: node.dim })
+    }
+
     this.clearObjects()
 
     // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动；主色只由分类 id 决定
@@ -482,12 +519,25 @@ export class StarScene {
         data.now
       )
       const siteById = new Map(layout.sites.map(site => [site.id, site]))
-      for (const slot of assignOrbits(ranked.map(planet => planet.id))) {
+      // 公转相位跨重建保留：槽位没变的停在原处，槽位变了或新来的落在所在环的参考相位上
+      const slots = assignOrbits(ranked.map(planet => planet.id))
+      const orbitAngles = carryOrbitPhase(orbitsByCluster.get(category.id) ?? [], slots)
+      for (let i = 0; i < slots.length; i++) {
+        const slot = slots[i]
         const site = siteById.get(slot.id)
         // 一定找得到：轨道槽位就是按这些星球分的
         if (!site) continue
         const orbitSpeed = orbitSpeedFor(slot.ring)
-        this.createPlanet(site, group, category.id, slot, orbitSpeed, decayHeat(site.heat, site.heatAt, data.now))
+        this.createPlanet(
+          site,
+          group,
+          category.id,
+          slot,
+          orbitAngles[i],
+          orbitSpeed,
+          decayHeat(site.heat, site.heatAt, data.now),
+          states.get(site.id)
+        )
       }
 
       // 航线：主星到星团核心的一条细线，越热的星团越亮
@@ -758,22 +808,18 @@ export class StarScene {
       node.material.emissiveIntensity += (emissiveTarget - node.material.emissiveIntensity) * 0.1
 
       node.haloMaterial.color.lerp(this.tmpColor.setHex(visual.halo), 0.08)
-      const haloTarget = visual.haloOpacity * RENDER.haloOpacityScale * (0.35 + node.dim * 0.65)
+      const haloTarget = this.haloOpacityTarget(visual, node.dim)
       node.haloMaterial.opacity += (haloTarget - node.haloMaterial.opacity) * 0.1
 
       // 搜索淡化
       node.dim += (node.dimTarget - node.dim) * 0.12
       const currentScale = node.group.scale.x
-      const targetScale = scaleTarget * (0.55 + node.dim * 0.45)
+      const targetScale = this.planetScaleTarget(scaleTarget, node.dim)
       node.group.scale.setScalar(currentScale + (targetScale - currentScale) * 0.12)
 
-      // 备用链接光环
-      const backupTarget = node.status === ConnectionStatus.BACKUP_AVAILABLE ? 0.9 : 0
-      node.backupRingMaterial.opacity += (backupTarget - node.backupRingMaterial.opacity) * 0.1
-
-      // 编辑模式光环
-      const editTarget = this.editMode ? 0.75 : 0
-      node.editRingMaterial.opacity += (editTarget - node.editRingMaterial.opacity) * 0.12
+      // 备用链接光环、编辑模式光环：向各自的目标不透明度逼近
+      node.backupRingMaterial.opacity += (this.backupRingOpacity(node.status) - node.backupRingMaterial.opacity) * 0.1
+      node.editRingMaterial.opacity += (this.editRingOpacity() - node.editRingMaterial.opacity) * 0.12
 
       // 检测扫描环
       if (node.status === ConnectionStatus.CHECKING) {
@@ -1112,18 +1158,49 @@ export class StarScene {
     }
   }
 
+  /** 星球光晕的目标不透明度：状态的光晕不透明度 × 全局系数，再随搜索淡化压暗（dim 为 1 时不压）。建节点与每帧逼近共用 */
+  private haloOpacityTarget(visual: StatusVisual, dim: number): number {
+    return visual.haloOpacity * RENDER.haloOpacityScale * (0.35 + dim * 0.65)
+  }
+
+  /** 星球整体缩放的目标：状态的基础缩放，再随搜索淡化缩小（dim 为 1 时不缩）。建节点与每帧逼近共用 */
+  private planetScaleTarget(scale: number, dim: number): number {
+    return scale * (0.55 + dim * 0.45)
+  }
+
+  /** 备用链接光环的目标不透明度：备用链接可连接时亮着，其余状态熄灭 */
+  private backupRingOpacity(status: ConnectionStatus): number {
+    return status === ConnectionStatus.BACKUP_AVAILABLE ? 0.9 : 0
+  }
+
+  /** 编辑模式光环的目标不透明度：编辑模式下亮着，否则熄灭 */
+  private editRingOpacity(): number {
+    return this.editMode ? 0.75 : 0
+  }
+
+  /**
+   * 建一颗星球。orbitAngle 是初始公转角（重建时由 carryOrbitPhase 按 id 续上，首次构建时就是槽位的基础角）；
+   * state 是它重建之前的状态，首次构建、或者它是新来的时没有——那时浮动相位重新随机、浮动时钟与淡化程度从 0 与 1 起步。
+   * 随时间平滑过渡的几个量（光晕不透明度、整体缩放、两个光环的不透明度）直接设成当前该有的目标值，不从零淡入。
+   */
   private createPlanet(
     site: SceneWebsite,
     clusterGroup: THREE.Group,
     clusterId: number,
     slot: OrbitSlot,
+    orbitAngle: number,
     orbitSpeed: number,
-    heat: number
+    heat: number,
+    state: PlanetState | undefined
   ): void {
     const status = site.status
     const visual = statusVisual(status)
+    const phase = state?.phase ?? Math.random() * Math.PI * 2
+    const bobTime = state?.bobTime ?? 0
+    const dim = state?.dim ?? 1
 
     const group = new THREE.Group()
+    group.scale.setScalar(this.planetScaleTarget(visual.scale, dim))
     clusterGroup.add(group)
 
     const material = new THREE.MeshStandardMaterial({
@@ -1147,12 +1224,12 @@ export class StarScene {
     atmosphere.scale.setScalar(RENDER.atmosphereScale)
     group.add(atmosphere)
 
-    // 贴图光晕比原来小、也比原来淡：光感主要交给辉光
+    // 贴图光晕比原来小、也比原来淡：光感主要交给辉光。不透明度直接从当前该有的值起步（已含搜索淡化的压暗）
     const haloMaterial = new THREE.SpriteMaterial({
       map: this.shared.haloTexture,
       color: visual.halo,
       transparent: true,
-      opacity: visual.haloOpacity * RENDER.haloOpacityScale,
+      opacity: this.haloOpacityTarget(visual, dim),
       blending: THREE.AdditiveBlending,
       depthWrite: false
     })
@@ -1161,11 +1238,11 @@ export class StarScene {
     halo.scale.setScalar(LAYOUT.planetRadius * RENDER.haloScale)
     group.add(halo)
 
-    // 备用链接可连接时的蓝色光环
+    // 备用链接可连接时的蓝色光环。不透明度直接设成当前的目标值：重建后不从 0 淡入
     const backupRingMaterial = new THREE.MeshBasicMaterial({
       color: 0x60a5fa,
       transparent: true,
-      opacity: 0,
+      opacity: this.backupRingOpacity(status),
       depthWrite: false
     })
     this.disposables.push(backupRingMaterial)
@@ -1173,11 +1250,11 @@ export class StarScene {
     backupRing.rotation.x = Math.PI / 2
     group.add(backupRing)
 
-    // 编辑模式下的红色光环
+    // 编辑模式下的红色光环。同上：编辑模式下重建时它直接是亮的，不灭一下再淡入
     const editRingMaterial = new THREE.MeshBasicMaterial({
       color: 0xf87171,
       transparent: true,
-      opacity: 0,
+      opacity: this.editRingOpacity(),
       depthWrite: false
     })
     this.disposables.push(editRingMaterial)
@@ -1240,16 +1317,18 @@ export class StarScene {
       scanMaterial,
       iconSprite,
       ring: slot.ring,
-      orbitAngle: slot.angle,
+      slotAngle: slot.angle,
+      orbitAngle,
       orbitSpeed,
       hoverScale: 1,
-      bobTime: 0,
+      bobTime,
       heat,
       labelKey: labelKey('planet', site.id),
       status,
-      dim: 1,
+      dim,
+      // 目标淡化程度随后的 setDimmed 会重设
       dimTarget: 1,
-      phase: Math.random() * Math.PI * 2,
+      phase,
       dragging: false
     })
   }

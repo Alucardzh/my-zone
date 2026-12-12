@@ -5,12 +5,13 @@
 import { LAYOUT, ORBIT } from '../settings'
 import { decayHeat } from './heat'
 
-// 环间相位偏移（弧度）：相邻两环的起始角度错开这么多，
-// 避免上下两环的星球连成一条直线
-const RING_PHASE_OFFSET = 0.8
+/** 一整圈的弧度 */
+const FULL_TURN = Math.PI * 2
 
-// 空星团半径：一个星团没有星球时也要占位，避免布局计算出现 0
-const EMPTY_CLUSTER_RADIUS = 3
+/** 把角度折算到 [0, 2π)：奇数环反转，公转角会变成负的，也落回这一圈里 */
+function wrapAngle(angle: number): number {
+  return ((angle % FULL_TURN) + FULL_TURN) % FULL_TURN
+}
 
 /** 参与排序的星球输入：热度与热度时间戳来自数据层，sortOrder 是后端给定的稳定次序 */
 export interface PlanetRankInput {
@@ -74,6 +75,15 @@ export interface OrbitSlot {
 }
 
 /**
+ * 某个槽位的基础轨道角（弧度）：环内按该环的实际颗数均匀铺开，相邻两环的起始角再错开 ORBIT.ringPhaseOffset，
+ * 避免上下两环的星球连成一条直线。
+ * 重建前后同一个槽位算出来的值逐位相等：carryOrbitPhase 靠它判断槽位变了没有。
+ */
+export function slotAngle(slot: number, slots: number, ring: number): number {
+  return (slot / slots) * 2 * Math.PI + ring * ORBIT.ringPhaseOffset
+}
+
+/**
  * 按给定顺序（应当先用 rankPlanets 排好）从内环往外填轨道。
  * slots 是该环的实际颗数，所以没填满的环也按实际颗数均匀铺开。
  */
@@ -89,12 +99,54 @@ export function assignOrbits(ids: number[]): OrbitSlot[] {
         ring,
         slot,
         slots: count,
-        angle: (slot / count) * 2 * Math.PI + ring * RING_PHASE_OFFSET,
+        angle: slotAngle(slot, count, ring),
       })
       cursor++
     }
   }
   return slots
+}
+
+/** 重建之前一颗星球在轨道上的记录：所在的环、建它时所在槽位的基础角、重建那一刻的公转角（弧度）。按星团分开收集 */
+export interface OrbitHistory {
+  id: number
+  ring: number
+  slotAngle: number
+  orbitAngle: number
+}
+
+/**
+ * 跨重建保留公转相位：按新的轨道槽位算出每颗星球的初始公转角（弧度），返回值与 next 一一对应、顺序相同。
+ * 公转角是每帧累加的量，能带走的只有「相对槽位转过了多少」：delta =（旧 orbitAngle − 旧 slotAngle）折算到 [0, 2π)。
+ * - 槽位没变（旧 slotAngle 等于新槽位的 angle）：新 angle + 它自己的 delta。与旧角度是同一个角度，
+ *   只差 2π 的整数倍和浮点舍入——星球停在原处。
+ * - 槽位变了，或者这颗星球不在这份旧记录里（新来的、从别的星团拖过来的）：新 angle + 所在环的参考 delta。
+ *   参考值取「之前就在这个环里、且槽位没变」的星球里 id 最小的一颗的 delta，一颗都没有取 0。
+ *   同一环里角速度相同、相对角度永远不变，均匀分布全靠槽位：新来的带自己的 delta（或取 0）会永远叠在
+ *   别人旁边转；跟着留下来的那一颗走，整环才保持均匀。
+ * 旧记录里有、next 里没有的星球（删掉了、拖去别的星团了）不考虑。
+ */
+export function carryOrbitPhase(old: OrbitHistory[], next: OrbitSlot[]): number[] {
+  const previousById = new Map(old.map(record => [record.id, record] as const))
+  const nextById = new Map(next.map(slot => [slot.id, slot] as const))
+  // 各环的参考 delta：按 id 取最小的一颗，不依赖 old 的顺序
+  const reference = new Map<number, { id: number; delta: number }>()
+  for (const record of old) {
+    const slot = nextById.get(record.id)
+    if (!slot || slot.ring !== record.ring || slot.angle !== record.slotAngle) continue
+    const best = reference.get(record.ring)
+    if (!best || record.id < best.id) {
+      reference.set(record.ring, { id: record.id, delta: wrapAngle(record.orbitAngle - record.slotAngle) })
+    }
+  }
+
+  return next.map(slot => {
+    const previous = previousById.get(slot.id)
+    if (previous && previous.slotAngle === slot.angle) {
+      return slot.angle + wrapAngle(previous.orbitAngle - previous.slotAngle)
+    }
+    return slot.angle + (reference.get(slot.ring)?.delta ?? 0)
+  })
 }
 
 /**
@@ -114,7 +166,7 @@ export function ringRadius(ring: number, spread: number): number {
 /** 星团半径：最外环半径（满展开）加上一圈余量；没有星球时给一个占位半径 */
 export function clusterRadius(planetCount: number): number {
   if (planetCount === 0) {
-    return EMPTY_CLUSTER_RADIUS
+    return LAYOUT.emptyClusterRadius
   }
   const rings = packRings(planetCount)
   const outerRing = rings.length - 1
