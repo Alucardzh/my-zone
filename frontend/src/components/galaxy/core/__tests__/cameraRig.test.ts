@@ -120,6 +120,17 @@ describe('CameraRig', () => {
     expect(rig.current().distance).toBeCloseTo(400, 5)
     expect(rig.isAtOverview()).toBe(true)
   })
+  it('范围过时时的「停在全景上」：镜头已飞向场景此刻的全景距离、状态机的范围还没同步，先同步再判断才认得出', () => {
+    // 一帧之内连续两次重建（GalaxyView.rebuild）会走到这里：上一次重建把镜头飞向场景此刻的全景距离 400，
+    // 每帧 animate 的 setBounds 还没把新范围告诉状态机，下一次重建就开始读镜头状态
+    const rig = new CameraRig(BOUNDS)
+    rig.flyTo({ ...rig.overviewState(), distance: 400 })
+    // 对着手里的旧范围（全景距离还是 200）判断，会误报「不在全景上」——照这个结果走，镜头就不再飞向新的全景
+    expect(rig.isAtOverview()).toBe(false)
+    // 所以 rebuild 先把范围同步到场景此刻的范围，再判断
+    rig.setBounds({ overviewDistance: 400, mapRadius: 100 })
+    expect(rig.isAtOverview()).toBe(true)
+  })
   it('传入的目标点事后被改，不影响镜头的目标值', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
     const target = vec3(10, 0, 0)
