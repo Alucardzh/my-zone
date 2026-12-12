@@ -60,8 +60,11 @@ backend/icons/*
 !backend/icons/default.webp
 
 # 数据库
+depends/pgdata/
 *.db
 *.sqlite
+backend/db_data/
+*.sqlite3
 
 # 其他
 .cache

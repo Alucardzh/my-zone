@@ -28,6 +28,7 @@
   cd backend; export POSTGRES_SQLITE_DB_PATH=./db_data/starmap_dev.sqlite3 SUPERADMIN_NAME=starmap_test SUPERADMIN_PASSWORD=starmap_test_pw JWT_SECRET_KEY=starmap_test_secret RATE_LIMIT_DEFAULT_LIMIT=2000 RATE_LIMIT_LOGIN_LIMIT=100
   setsid unshare -r -m sh -c 'mount -t tmpfs tmpfs /root && exec uv run python -m app.main' > /tmp/<任务名>-backend.log 2>&1 &
   echo $! > /tmp/<任务名>-backend.pid
+  # $! 在工具 shell（zsh）里可能是包装进程的组号：起完必须用 ps 核对真实的进程组再记，只按核对过的组结束进程
   ```
   停后端只结束这一个进程组：先 `kill -- -$(cat /tmp/<任务名>-backend.pid)`。uvicorn 的 reload 模式下这一步只会让 worker 退出，reloader 与 uv 会残留并继续占着 8000 端口（实测如此，属预期），所以等 3 秒后**一律再执行一次** `kill -9 -- -$(cat /tmp/<任务名>-backend.pid)`，最后用 `ss -ltnp | grep ':8000'` 确认端口已释放。`npm run dev` 同理（`setsid npm run dev > /tmp/<任务名>-vite.log 2>&1 &`），它用 `kill -- -PID` 就能结束。**禁止**按父进程或命令行模式杀进程：`kill <pid> <它的 ppid>`、`pkill -f`、`killall`、`killall5` 都不行。原因：工具调用的 shell 退出后，后台进程会被过继给桌面的 `systemd --user`；先杀了父进程再去杀「子进程的父进程」，杀到的就是它，用户的整个桌面会话会被登出（2026-12-09 发生过两次）。离线脚本只要 import `app.config`，也要包一层 `unshare -r -m`。
 - 每次启动后端都会在 `backend/db_data/backup/` 生成一个热备份。启动前记下文件数，结束时只删本次新增的；`db_data/` 下的临时库一律用 `starmap_` 前缀，结束时连同 `-wal`、`-shm` 一起删除。另外，通过接口新建网站时后端会在后台下载该网站的图标、存进 `backend/icons/`（被 git 忽略），这同样是测试残留：测试前记下该目录的文件清单，结束时删除本次新增的图标文件。

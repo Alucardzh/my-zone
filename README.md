@@ -114,8 +114,8 @@ docker-compose --profile searxng up -d
 
 ```bash
 cd backend
-pip install -r requirements.txt
-python main.py
+uv sync
+uv run python -m app.main
 ```
 
 **启动前端：**
@@ -128,9 +128,9 @@ npm run dev
 
 ### 4. 访问应用
 
-- **主应用**：http://localhost:3000 # docker部署则端口号为.env中WEB_PORT
+- **主应用**：http://localhost:3000 # 本地开发；docker 部署的端口是 .env 里的 WEB_PORT（env.template 里是 8380，不设置时 compose 默认 80）
 - **API 文档**：http://localhost:8000/docs
-- **搜索引擎**：http://localhost:8080 (如果启用了 SearXNG)
+- **搜索引擎**：http://localhost:58080 (如果启用了 SearXNG；端口是 .env 里的 SEARXNG_BIND_PORT，env.template 里是 58080，不设置时 compose 默认 8080)
 
 ## ⚙️ 配置说明
 
@@ -144,7 +144,7 @@ POSTGRES_SQLITE_DB_PATH=/app/db_data/my_navi.sqlite3  # SQLite 数据库文件�
 # 说明：环境变量名里的 POSTGRES_ 前缀是为兼容保留的
 
 # 应用配置
-SECRET_KEY=your-secret-key          # JWT 密钥
+JWT_SECRET_KEY=your-secret-key     # JWT 密钥
 DEBUG=false                         # 调试模式
 
 # 管理员配置
@@ -152,8 +152,8 @@ SUPERADMIN_NAME=admin               # 管理员用户名
 SUPERADMIN_PASSWORD=your-password   # 管理员密码
 
 # 服务端口
-WEB_PORT=80                         # Web 服务端口
-SEARXNG_BIND_PORT=8080              # 搜索引擎端口
+WEB_PORT=8380                       # Web 服务端口（env.template 里的值；不设置时 compose 默认 80）
+SEARXNG_BIND_PORT=58080             # 搜索引擎端口（env.template 里的值；不设置时 compose 默认 8080）
 ```
 
 ### 数据库
@@ -235,8 +235,7 @@ npm run build
 
 ### 服务说明
 
-- **api**：后端 API 服务
-- **web**：前端 Web 服务（Nginx）
+- **api**：后端 API 服务。前端页面也由它提供——api 容器里已经带了 Nginx，编排文件里整段注释掉的 `web` 服务用不着
 - **searxng**：搜索引擎（可选）
 
 ## 🔍 搜索引擎集成
@@ -252,8 +251,8 @@ docker-compose --profile searxng up -d
 2. 配置搜索参数：
 
 ```bash
-SEARXNG_BASE_URL=http://localhost:8080/
-SEARXNG_BIND_PORT=8080
+SEARXNG_BASE_URL=http://localhost:58080/
+SEARXNG_BIND_PORT=58080
 ```
 
 3. Proxy：
@@ -306,11 +305,22 @@ proxies:
   ```
 
   DSN 指向恢复后的那个库。
-- **在服务器的 api 容器里执行**，主机写 `db`（旧编排里的数据库服务，端口 5432）。镜像里已经带了脚本要用的依赖，直接用它的 Python（仓库的 Dockerfile 从第一个提交起就把它装在 `/root/.venv` 里；2026-11-16 的 `854742a` 之后构建的镜像改按锁文件安装，依赖版本更固定）。DSN 先存进一个只有自己能读的文件，再用命令替换传进去。这样它不进 shell 历史；迁移跑着的这段时间里它出现在 `docker-compose` 进程的参数里（`ps` 能看到），跑完就没有了：
+- **在服务器的 api 容器里执行**，主机写 `db`（旧编排里的数据库服务，端口 5432）。
+
+  **升级的顺序**（这种做法依赖一个前提）：迁移要在新版的 api 容器里跑，它连的 `db` 只能是旧编排留下的数据库容器 `mynavi-db`。新版编排里已经没有这个服务，它成了一个孤儿容器——不带 `--remove-orphans` 时它还在跑，带了、或者先 `down` 过，它就没有了。所以：
+
+  1. 先别 `docker-compose down`，也别删掉数据库容器；
+  2. `git pull`；
+  3. `docker-compose up -d`，**不要带 `--remove-orphans`**；
+  4. 按下面在 api 容器里迁移；
+  5. 确认无误后再 `docker-compose down --remove-orphans`。数据目录 `depends/pgdata/` 再留一段时间，确定不需要回退了再删。
+
+  镜像里已经带了脚本要用的依赖，直接用它的 Python（仓库的 Dockerfile 从第一个提交起就把它装在 `/root/.venv` 里；2026-11-16 的 `854742a` 之后构建的镜像改按锁文件安装，依赖版本更固定）。DSN 先存进一个只有自己能读的文件，再用命令替换传进去。这样它不进 shell 历史；迁移跑着的这段时间里它出现在 `docker-compose` 进程的参数里（`ps` 能看到），跑完就没有了：
 
   ```bash
   read -rs MYNAVI_PG_DSN     # 在服务器上、编排文件所在的目录执行：粘贴 DSN 后回车，屏幕不回显
   DSN_FILE=$(mktemp)         # 新建一个只有自己能读的临时文件
+  trap 'rm -f "$DSN_FILE"' EXIT  # 之后不管是正常结束、中途出错还是按 Ctrl-C，这个带密码的文件都会被删掉
   printf '%s' "$MYNAVI_PG_DSN" > "$DSN_FILE"
   unset MYNAVI_PG_DSN
   docker-compose exec -e MYNAVI_PG_DSN="$(cat "$DSN_FILE")" \
@@ -322,7 +332,16 @@ proxies:
 
   编排文件里的 `env_file` 会把 `.env` 里的变量带进容器环境，`POSTGRES_SQLITE_DB_PATH` 在这里自动生效，不用另外传。如果提示找不到 `/root/.venv/bin/python`，说明这个镜像不是用仓库的 Dockerfile 构建的，改用前两种做法。
 
-三种做法都要求旧的 PostgreSQL 能连得上：旧部署还在运行，或者用原来的数据目录 `depends/pgdata/` 重新启动。
+三种做法都要求旧的 PostgreSQL 能连得上：旧部署还在运行，或者用原来的数据目录 `depends/pgdata/` 重新启动。重新启动用一次性容器：镜像、环境变量、数据目录与网络别名都照旧编排来（在编排文件所在的目录执行，`<…>` 换成旧 `.env` 里的值；数据库容器 `mynavi-db` 还在、只是停了的话直接 `docker start mynavi-db`，不用重建）：
+
+```bash
+docker network ls | grep mynavi-network      # 网络名：旧编排里叫 mynavi-network，compose 会给它加项目名前缀
+docker run -d --name mynavi-db \
+  --network <上面查到的网络名> --network-alias db \
+  -v "$PWD/depends/pgdata:/var/lib/postgresql/data" \
+  -e POSTGRES_DB=<数据库名> -e POSTGRES_USER=<用户名> -e POSTGRES_PASSWORD=<密码> \
+  postgres:16
+```
 
 **2. 演练**（只算不写，打印每张表会插入、跳过、映射多少行）
 
@@ -340,8 +359,10 @@ DSN 走环境变量时，密码不出现在命令行参数里；用 `read -rs` �
 uv run python scripts/migrate_from_postgres.py --apply
 ```
 
-- 写入在一个事务里完成，出错会整体回滚；写之前目标库自动备份到 `db_data/backup/before_pg_migration_<时间>.sqlite3`。
+- 写入在一个事务里完成，出错会整体回滚；写之前目标库自动备份到目标库所在目录下的 `backup/`（默认是 `db_data/backup/before_pg_migration_<时间>.sqlite3`）。
+- 每次 `--apply` 都会在写之前留一份备份，即使最后全部跳过、或者因为数据库被占用而失败。
 - 可以重复执行，已经迁过的会跳过。
+- 后端正在写数据时脚本最多等 10 秒，这期间按 Ctrl-C 要等超时才生效；停掉后端再迁移可以避开。
 - 网站图标存在旧部署的 `backend/icons/` 里。加 `--icons-from <旧的 icons 目录>`，会把这次迁入的网站用到的图标拷到 `./icons/`，已有的不覆盖。
 - 加 `--verbose` 逐条列出插入了什么、跳过了什么。
 
