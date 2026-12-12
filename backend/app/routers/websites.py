@@ -8,6 +8,7 @@
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
+from tortoise.expressions import F
 from fastapi.responses import JSONResponse
 from app.db.models import Website, Category, User
 from app.heat import apply_heat_decay, local_now
@@ -106,12 +107,17 @@ async def visit_website(
     website_id: int, user: User = Depends(get_current_user)
 ) -> WebsiteVisitOut:
     """上报一次访问：旧热度折算到当前后累加 1 分，并记录本次点击时间"""
-    record = await Website.get_or_none(id=website_id)
+    # 只认自己的网站：这是写接口，与增删改一样按属主过滤
+    record = await Website.get_or_none(id=website_id, owner_id=user.id)
     if record is None:
         raise HTTPException(status_code=404, detail="Website not found")
     # 时间统一用项目时区（Asia/Shanghai）的不带时区时间，与 Tortoise 读写口径一致
     now = local_now()
-    record.heat = apply_heat_decay(record.heat, record.heat_at, now) + 1
-    record.heat_at = now
-    await record.save()
+    # 热度在数据库里原地更新（旧热度 × 衰减系数 + 1），只写 heat / heat_at 两列：
+    # - 不用 save() 整行写回：那会把刚读到的 name、url 等旧值一并写回，与一次编辑重叠就会盖掉刚改好的内容；
+    # - 不是「读出来、算、写回」：两次并发点击各加各的分。
+    # F 取自 tortoise.expressions，只是生成 SQL 表达式，不依赖数据库的数学函数
+    factor = apply_heat_decay(1.0, record.heat_at, now)
+    await Website.filter(id=record.id).update(heat=F("heat") * factor + 1, heat_at=now)
+    await record.refresh_from_db()
     return WebsiteVisitOut(id=record.id, heat=record.heat)
