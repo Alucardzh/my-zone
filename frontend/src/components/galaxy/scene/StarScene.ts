@@ -195,6 +195,9 @@ interface ClusterNode {
   center: THREE.Vector3
   // 轨道面在世界坐标里的法向（也就是这个星团的航线方向）；聚焦这个星团时的镜头方位按它算
   axis: THREE.Vector3
+  // 星团组旋转的逆：建组时按 group.quaternion 算好，之后不再变（rootGroup 不带变换）。
+  // 星球的图标精灵挂在星团组下，「星球指向镜头」的世界方向要乘它才是局部偏移（见 update）
+  inverseQuaternion: THREE.Quaternion
   // 星团包围半径（最外环之外再留一圈余量）
   radius: number
   // 最外环的基础半径（spread = 1 时），也就是轨道盘的大小；没有星球时为 0
@@ -403,6 +406,7 @@ export class StarScene {
       group.visible = category.visible
       this.rootGroup.add(group)
       const axis = this.localUp.clone().applyQuaternion(group.quaternion)
+      const inverseQuaternion = group.quaternion.clone().invert()
 
       // 星云
       const nebulaMaterial = new THREE.SpriteMaterial({
@@ -510,6 +514,7 @@ export class StarScene {
         coreRadius: baseCoreRadius,
         center,
         axis,
+        inverseQuaternion,
         radius: spec.radius,
         orbitRadius: layout.rings.length === 0 ? 0 : ringRadius(layout.rings.length - 1, 1),
         planetCount: layout.sites.length,
@@ -783,10 +788,16 @@ export class StarScene {
         }
       }
 
-      // 图标始终朝向镜头并略微前置，避免被球体遮挡
+      // 图标始终朝向镜头并略微前置，避免被球体遮挡。
+      // 「星球指向镜头」是世界坐标里的方向，而图标精灵挂在星球组下、星球组又挂在星团组下，星团组带着
+      // 「轨道面垂直于航线」的旋转：世界方向直接当局部偏移，转到世界里就不再指向镜头（聚焦多数星团时
+      // 图标会落到球心平面后面被球体挡住）。所以先乘星团组旋转的逆，得到的局部偏移在世界里才正好指向镜头
       node.group.getWorldPosition(this.tmpVector)
       this.tmpVector2.copy(this.camera.position).sub(this.tmpVector).normalize()
-      node.iconSprite.position.copy(this.tmpVector2).multiplyScalar(PLANET_RADIUS * 1.05)
+      node.iconSprite.position
+        .copy(this.tmpVector2)
+        .applyQuaternion(cluster.inverseQuaternion)
+        .multiplyScalar(PLANET_RADIUS * 1.05)
       // 图标随接近度变淡（远处隐约可见），搜索淡化照旧叠加在它上面
       ;(node.iconSprite.material as THREE.SpriteMaterial).opacity =
         iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
