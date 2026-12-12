@@ -1,5 +1,7 @@
 // 所有可调数值集中在本文件
 
+import { ConnectionStatus } from '@/types'
+
 // 热度半衰期（天）：距上次点击每经过这么长时间，热度衰减为原来的一半
 export const HEAT_HALF_LIFE_DAYS = 30
 
@@ -38,8 +40,10 @@ export const RENDER = {
   routeBaseOpacity: 0.08, // 航线的基础不透明度（0–1）：没有热度的星团就是这个亮度
   routeHeatOpacity: 0.3, // 航线的热度加成（0–1）：航线不透明度 = 基础值 + 该值 × 热度占比（该星团热度 ÷ 最热星团热度）
   coreDropScale: 1.5, // 拖拽落点的星团核心：在它本来的半径上放大到这个倍数（无单位）
+  editRingColor: 0xf87171, // 编辑模式下星球外圈光环的颜色（十六进制 RGB）
 
   // —— 画布、后期处理与雾 ——
+  clearColor: 0x05070f, // 清屏色，也是雾色（十六进制 RGB）：两处共用同一个值
   pixelRatioMax: 1.5, // 画布像素比（画布像素 ÷ CSS 像素）的上限：取设备像素比与它的较小者
   msaaSamples: 4, // 后期处理的渲染目标每个像素的多重采样数：EffectComposer 默认建的渲染目标不带多重采样，antialias 会失效
   bloomStrength: 0.9, // 辉光强度（无单位）
@@ -105,6 +109,35 @@ export const RENDER = {
   dustDriftFrequency: 0.05, // 尘埃整体上下漂移的角频率（弧度 / 秒）
 }
 
+/** 一种星球连接状态的配色与动画参数（五种状态各一条，见 PLANET_STATUS） */
+export interface PlanetStatusVisual {
+  color: number // 球体的颜色（十六进制 RGB）
+  emissive: number // 自发光的颜色（十六进制 RGB）
+  emissiveIntensity: number // 自发光的强度（无单位）
+  halo: number // 光晕的颜色（十六进制 RGB）；备用链接光环、检测扫描环也取它
+  haloOpacity: number // 光晕的不透明度（0–1）
+  scale: number // 星球的基础缩放（无单位，1 = 原尺寸）
+  spin: number // 自转的角速度（弧度/秒）
+  bob: number // 上下浮动的幅度（世界单位）
+}
+
+// 星球连接状态的配色与动画：场景（StarScene）只从这里取，按连接状态查
+export const PLANET_STATUS: Record<ConnectionStatus, PlanetStatusVisual> = {
+  // 可连接
+  [ConnectionStatus.AVAILABLE]: { color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.85, halo: 0x34d399, haloOpacity: 0.8, scale: 1.06, spin: 0.9, bob: 0.14 },
+  // 备用链接可连接
+  [ConnectionStatus.BACKUP_AVAILABLE]: { color: 0x34d399, emissive: 0x0ea5e9, emissiveIntensity: 0.7, halo: 0x60a5fa, haloOpacity: 0.7, scale: 1.04, spin: 0.8, bob: 0.12 },
+  // 不可连接：灰色、死气沉沉——几乎不自转、无光晕、不浮动。
+  // 自发光取状态色本身：这两种灰色星球的夜面靠自发光保底（原因见下面「未检测」那一条），比「未检测」更暗，不晕开
+  [ConnectionStatus.UNAVAILABLE]: { color: 0x4b5563, emissive: 0x4b5563, emissiveIntensity: 0.9, halo: 0x6b7280, haloOpacity: 0.04, scale: 0.9, spin: 0.04, bob: 0 },
+  // 检测中
+  [ConnectionStatus.CHECKING]: { color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.1, halo: 0xfbbf24, haloOpacity: 0.6, scale: 1.08, spin: 3.4, bob: 0.05 },
+  // 未检测：自发光取状态色本身，夜面靠它保底。聚焦时镜头在星团外侧回望主星，看到的是星球的夜面；
+  // 夜面只剩环境光，灰色的星球在真实截图里是一个个黑点（新装的用户全部星球都是「未检测」）。
+  // 朝阳一面线性亮度约 0.39，低于辉光门槛 0.4，不晕开
+  [ConnectionStatus.UNTESTED]: { color: 0x93a6c8, emissive: 0x93a6c8, emissiveIntensity: 0.4, halo: 0x94a3b8, haloOpacity: 0.24, scale: 1, spin: 0.45, bob: 0.04 }
+}
+
 // 轨道相机常量：视场角、远裁剪面与交互灵敏度、极角限制、平滑与惯性、
 // 距离范围、默认视角、取景与飞行时长（角度单位为度，时长单位为秒，far 是世界单位）
 export const CAMERA = {
@@ -120,6 +153,7 @@ export const CAMERA = {
   inertiaStopRadPerSecond: 0.02, // 余势的角速度衰减到这个值（弧度/秒）以下就归零：不归零的话目标值会以看不见的速度一直变，镜头永远到不了静止
   pinchMinDistancePx: 8, // 双指距离小于这个值时不缩放（像素）；上一次的距离就在这个值以内时，张开的那一下也不缩放
   pinchStepLimit: 2, // 双指单次缩放比值的上限（无单位）：比值钳在它的倒数与它之间
+  wheelZoomStep: 1.12, // 滚轮缩放一步的距离倍数（无单位）：向下滚拉远到这个倍数，向上滚推近取它的倒数，一进一出正好抵消
   panFactor: 0.0016, // 平移系数（目标点位移 = 系数 × 屏幕像素位移 × 镜头距离）
   minDistance: 3, // 镜头最近距离（世界单位）
   maxDistanceFactor: 1.6, // 镜头最远距离 = 全景距离 × 该因子（无单位）

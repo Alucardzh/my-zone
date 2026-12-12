@@ -3,7 +3,7 @@
 
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
-import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, RENDER } from '../settings'
+import { CAMERA, DILATION, LABELS, LAYOUT, ORBIT, PICKING, PLANET_STATUS, RENDER, type PlanetStatusVisual } from '../settings'
 import { accentForCategory } from '../accents'
 import { backgroundScaleFor } from '../core/backgroundScale'
 import { vec3, type Vec3 } from '../core/vec'
@@ -39,7 +39,6 @@ import { createBackground, type Background } from './background'
 import { createPostProcessing, type PostProcessing } from './effects'
 import { RouteParticles, type RouteParticleRoute } from './routeParticles'
 import {
-  PLANET_RADIUS,
   createCharSprite,
   createHaloTexture,
   createPlanetTexture,
@@ -128,36 +127,8 @@ export interface StarMapDebug {
   }>
 }
 
-interface StatusVisual {
-  color: number
-  emissive: number
-  emissiveIntensity: number
-  halo: number
-  haloOpacity: number
-  scale: number
-  spin: number
-  bob: number
-}
-
-const statusVisual = (status: ConnectionStatus): StatusVisual => {
-  switch (status) {
-    case ConnectionStatus.AVAILABLE:
-      return { color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 0.85, halo: 0x34d399, haloOpacity: 0.8, scale: 1.06, spin: 0.9, bob: 0.14 }
-    case ConnectionStatus.BACKUP_AVAILABLE:
-      return { color: 0x34d399, emissive: 0x0ea5e9, emissiveIntensity: 0.7, halo: 0x60a5fa, haloOpacity: 0.7, scale: 1.04, spin: 0.8, bob: 0.12 }
-    case ConnectionStatus.UNAVAILABLE:
-      // 不可连接：灰色、死气沉沉——几乎不自转、无光晕、不浮动。
-      // 自发光取状态色本身：这两种灰色星球的夜面靠自发光保底（原因见下面「未检测」的说明），比「未检测」更暗，不晕开
-      return { color: 0x4b5563, emissive: 0x4b5563, emissiveIntensity: 0.9, halo: 0x6b7280, haloOpacity: 0.04, scale: 0.9, spin: 0.04, bob: 0 }
-    case ConnectionStatus.CHECKING:
-      return { color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 1.1, halo: 0xfbbf24, haloOpacity: 0.6, scale: 1.08, spin: 3.4, bob: 0.05 }
-    default:
-      // 未检测：自发光取状态色本身，夜面靠它保底。聚焦时镜头在星团外侧回望主星，看到的是星球的夜面；
-      // 夜面只剩环境光，灰色的星球在真实截图里是一个个黑点（新装的用户全部星球都是「未检测」）。
-      // 朝阳一面线性亮度约 0.39，低于辉光门槛 0.4，不晕开
-      return { color: 0x93a6c8, emissive: 0x93a6c8, emissiveIntensity: 0.4, halo: 0x94a3b8, haloOpacity: 0.24, scale: 1, spin: 0.45, bob: 0.04 }
-  }
-}
+/** 某个连接状态的配色与动画参数：查 settings.ts 里的 PLANET_STATUS */
+const statusVisual = (status: ConnectionStatus): PlanetStatusVisual => PLANET_STATUS[status]
 
 /** 重建场景时按星球 id 续上的状态（见 setData）：不续的话它们都归零，星球会跳一下 */
 interface PlanetState {
@@ -265,9 +236,9 @@ export class StarScene {
   private readonly world = new THREE.Scene()
   private readonly rootGroup = new THREE.Group()
   private readonly shared = {
-    planetGeometry: new THREE.SphereGeometry(PLANET_RADIUS, 40, 28),
+    planetGeometry: new THREE.SphereGeometry(LAYOUT.planetRadius, 40, 28),
     coreGeometry: new THREE.SphereGeometry(1, 32, 24),
-    ringGeometry: new THREE.TorusGeometry(PLANET_RADIUS * 1.45, 0.03, 8, 64),
+    ringGeometry: new THREE.TorusGeometry(LAYOUT.planetRadius * 1.45, 0.03, 8, 64),
     haloTexture: null as THREE.Texture | null,
     planetTexture: null as THREE.Texture | null
   }
@@ -334,9 +305,9 @@ export class StarScene {
     // 渲染器自己的 antialias 用不上，开着只多占一份多重采样的帧缓冲
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(this.pixelRatio())
-    this.renderer.setClearColor(0x05070f, 1)
+    this.renderer.setClearColor(RENDER.clearColor, 1)
 
-    this.world.fog = new THREE.FogExp2(0x05070f, RENDER.fogDensity)
+    this.world.fog = new THREE.FogExp2(RENDER.clearColor, RENDER.fogDensity)
 
     this.camera = new THREE.PerspectiveCamera(CAMERA.fov, 1, 0.1, CAMERA.far)
 
@@ -843,7 +814,7 @@ export class StarScene {
       node.iconSprite.position
         .copy(this.tmpVector2)
         .applyQuaternion(cluster.inverseQuaternion)
-        .multiplyScalar(PLANET_RADIUS * 1.05)
+        .multiplyScalar(LAYOUT.planetRadius * 1.05)
       // 图标随接近度变淡（远处隐约可见），搜索淡化照旧叠加在它上面
       ;(node.iconSprite.material as THREE.SpriteMaterial).opacity =
         iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
@@ -936,7 +907,7 @@ export class StarScene {
     const planets: ScenePoints['planets'] = []
     for (const node of this.shownPlanets()) {
       node.group.getWorldPosition(point)
-      const projected = this.project(point, PLANET_RADIUS * node.group.scale.x)
+      const projected = this.project(point, LAYOUT.planetRadius * node.group.scale.x)
       // 命中半径的下限跟着所在星团的接近度走：全景下星球的命中圈不会盖住星团核心
       if (projected) {
         planets.push({
@@ -1159,7 +1130,7 @@ export class StarScene {
   }
 
   /** 星球光晕的目标不透明度：状态的光晕不透明度 × 全局系数，再随搜索淡化压暗（dim 为 1 时不压）。建节点与每帧逼近共用 */
-  private haloOpacityTarget(visual: StatusVisual, dim: number): number {
+  private haloOpacityTarget(visual: PlanetStatusVisual, dim: number): number {
     return visual.haloOpacity * RENDER.haloOpacityScale * (0.35 + dim * 0.65)
   }
 
@@ -1240,7 +1211,8 @@ export class StarScene {
 
     // 备用链接可连接时的蓝色光环。不透明度直接设成当前的目标值：重建后不从 0 淡入
     const backupRingMaterial = new THREE.MeshBasicMaterial({
-      color: 0x60a5fa,
+      // 与「备用链接可连接」的光晕同一个颜色
+      color: PLANET_STATUS[ConnectionStatus.BACKUP_AVAILABLE].halo,
       transparent: true,
       opacity: this.backupRingOpacity(status),
       depthWrite: false
@@ -1252,7 +1224,7 @@ export class StarScene {
 
     // 编辑模式下的红色光环。同上：编辑模式下重建时它直接是亮的，不灭一下再淡入
     const editRingMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf87171,
+      color: RENDER.editRingColor,
       transparent: true,
       opacity: this.editRingOpacity(),
       depthWrite: false
@@ -1265,7 +1237,8 @@ export class StarScene {
 
     // 检测中的扫描环
     const scanMaterial = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      // 与「检测中」的光晕同一个颜色
+      color: PLANET_STATUS[ConnectionStatus.CHECKING].halo,
       transparent: true,
       opacity: 0,
       depthWrite: false
@@ -1483,7 +1456,7 @@ export class StarScene {
     for (const node of this.shownPlanets()) {
       node.group.getWorldPosition(this.labelPoint)
       // 屏幕半径与 screenPoints() 同一算法：星球半径 × 当前缩放
-      if (!this.projectTo(this.labelPoint, PLANET_RADIUS * node.group.scale.x, screen)) continue
+      if (!this.projectTo(this.labelPoint, LAYOUT.planetRadius * node.group.scale.x, screen)) continue
 
       if (screen.radius > LABELS.obstaclePlanetPx) {
         const planet = this.labelObstacleAt(obstacles.length)

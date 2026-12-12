@@ -784,7 +784,7 @@ const onPointerLeave = () => {
 const onWheel = (event: WheelEvent) => {
   event.preventDefault()
   const ndc = updatePointer(event)
-  rig?.zoom(event.deltaY > 0 ? 1.12 : 0.89, ndc?.x ?? 0, ndc?.y ?? 0)
+  rig?.zoom(event.deltaY > 0 ? CAMERA.wheelZoomStep : 1 / CAMERA.wheelZoomStep, ndc?.x ?? 0, ndc?.y ?? 0)
 }
 
 // 原生右键菜单各平台触发时机不同（有的在按下时、有的在松开时）：这里只拦掉浏览器自己的菜单。

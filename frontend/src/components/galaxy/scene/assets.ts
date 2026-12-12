@@ -2,14 +2,12 @@
 // 工厂只负责创建；贴图与材质的释放由调用方登记（把 disposables 传进来）。
 
 import * as THREE from 'three'
+import { LAYOUT } from '../settings'
 
 /** 可释放的资源：贴图、材质、几何体都实现了 dispose */
 export interface Disposable {
   dispose: () => void
 }
-
-/** 星球半径（世界单位） */
-export const PLANET_RADIUS = 0.92
 
 export const createHaloTexture = (): THREE.Texture => {
   const canvas = document.createElement('canvas')
@@ -99,6 +97,6 @@ export const createCharSprite = (char: string, disposables: Disposable[]): THREE
   disposables.push(material)
 
   const sprite = new THREE.Sprite(material)
-  sprite.scale.setScalar(PLANET_RADIUS * 1.3)
+  sprite.scale.setScalar(LAYOUT.planetRadius * 1.3)
   return sprite
 }
