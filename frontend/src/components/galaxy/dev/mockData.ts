@@ -107,10 +107,8 @@ export const buildMockData = (
   }
 
   if (variant === 'small') {
-    return {
-      categories: [buildMockCategory(0)],
-      websites: [buildMockWebsite(0, MOCK_ID_BASE)]
-    }
+    const category = buildMockCategory(0)
+    return { categories: [category], websites: [buildMockWebsite(0, category.id)] }
   }
 
   const categories: Category[] = []
@@ -118,10 +116,12 @@ export const buildMockData = (
   let i = 0 // 全局序号，跨分类连续编号
 
   MOCK_CATEGORY_COUNTS.forEach((count, index) => {
-    const categoryId = MOCK_ID_BASE + index
-    categories.push(buildMockCategory(categoryId))
+    const category = buildMockCategory(index)
+    categories.push(category)
+    // 星球的 category_id 直接取所属分类的 id，不在别处再算一遍。各算各的会对不上——
+    // 分类 id 多加一次基数，星图就不认这些星球（见 __tests__/mockData.test.ts）
     for (let n = 0; n < count; n++) {
-      websites.push(buildMockWebsite(i, categoryId))
+      websites.push(buildMockWebsite(i, category.id))
       i++
     }
   })
