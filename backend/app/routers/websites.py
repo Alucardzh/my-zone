@@ -8,7 +8,7 @@
 
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks
-from tortoise.expressions import F
+from tortoise.expressions import CombinedExpression, Connector, F
 from fastapi.responses import JSONResponse
 from app.db.models import Website, Category, User
 from app.heat import apply_heat_decay, local_now
@@ -116,8 +116,13 @@ async def visit_website(
     # 热度在数据库里原地更新（旧热度 × 衰减系数 + 1），只写 heat / heat_at 两列：
     # - 不用 save() 整行写回：那会把刚读到的 name、url 等旧值一并写回，与一次编辑重叠就会盖掉刚改好的内容；
     # - 不是「读出来、算、写回」：两次并发点击各加各的分。
-    # F 取自 tortoise.expressions，只是生成 SQL 表达式，不依赖数据库的数学函数
+    # F / CombinedExpression / Connector 取自 tortoise.expressions，只是生成 SQL 表达式，不依赖数据库的数学函数。
+    # 最外层的「+ 1」要显式拼出来：只有 F 带算术运算符，F("heat") * factor 得到的是 CombinedExpression，
+    # 它自己不带运算符，连着写「F("heat") * factor + 1」在构造表达式时就会抛 TypeError（接口返回 500）。
+    # 所以先做乘法，再用 CombinedExpression 把加法接上；仍然是一条 UPDATE，heat 与 heat_at 一起写入
     factor = apply_heat_decay(1.0, record.heat_at, now)
-    await Website.filter(id=record.id).update(heat=F("heat") * factor + 1, heat_at=now)
+    await Website.filter(id=record.id).update(
+        heat=CombinedExpression(F("heat") * factor, Connector.add, 1), heat_at=now
+    )
     await record.refresh_from_db()
     return WebsiteVisitOut(id=record.id, heat=record.heat)
