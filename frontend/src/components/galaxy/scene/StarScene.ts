@@ -1570,10 +1570,10 @@ export class StarScene {
       // shownPlanets 只产出显示着的星团里的星球，这里取不到只是类型上的可能
       const cluster = this.clusters.get(node.clusterId)
       if (!cluster) continue
-      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化——除非它在搜索高亮集里
-      //（setSearchHighlight 记下的筛选结果，即使星暗了名字也要跟着走）
+      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化——搜索高亮集里的星球是设计写明的例外
+      //（§5.8「匹配的星球保持明亮并强制显示名字」没有距离前提），跳过接近度门槛，暗处也要显名
       const searchHighlighted = this.searchHighlight.has(node.id)
-      if (cluster.proximity <= LABELS.planetCandidateProximity || (node.dimTarget !== 1 && !searchHighlighted)) {
+      if ((cluster.proximity <= LABELS.planetCandidateProximity && !searchHighlighted) || (node.dimTarget !== 1 && !searchHighlighted)) {
         continue
       }
 
