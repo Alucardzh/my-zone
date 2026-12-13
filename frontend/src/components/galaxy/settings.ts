@@ -13,6 +13,40 @@ export const MIGRATION = {
   idleSeconds: 0.4, // 排队的迁移在「无悬停、无按住、无飞行」持续这么久后执行（秒）
 }
 
+// 科技感加强（阶段 5，设计 §5.9 加强项 6–10）
+// 彗尾轨道：星球身后渐隐光尾；聚焦时整圈轨道线保留极淡不透明度（可读性优先）
+export const COMET = {
+  tailLengthPx: 34, // 彗尾长度（星球屏幕半径的倍数换算前的基础值，按渲染半径缩放）
+  tailPoints: 12, // 彗尾的点数
+  tailOpacity: 0.55, // 彗尾头部的基准不透明度（沿尾部衰减）
+  focusedOrbitOpacity: 0.08, // 聚焦星团时整圈轨道线保留的极淡不透明度
+}
+// 搜索脉冲：开始搜索与定位时从目标荡出雷达波
+export const PULSE = {
+  durationSeconds: 0.9, // 一圈波从出现到消失的时长（秒）
+  maxRadiusPx: 120, // 波扩散到的最大半径（像素）
+  rings: 2, // 波的圈数（第二圈错开 0.15s）
+  color: '#63b774', // 波的颜色（品牌绿）
+}
+// 夜面城市灯光：可连接的星球夜面有细碎亮点，不可连接的是死星
+export const NIGHTLIGHTS = {
+  scale: 0.96, // 灯光层相对星球的尺寸
+  opacity: 0.85, // 可连接状态的基准不透明度（带微闪烁）
+  unlitOpacity: 0, // 不可连接（死星）的不透明度
+  pendingOpacity: 0.25, // 未检测 / 检测中的弱光
+  twinkleSpeed: 2.2, // 闪烁频率（弧度/秒）
+}
+// HUD 遥测：角落一行小字（星团数、星球数、会话跃迁次数），只内存计数
+export const TELEMETRY = {
+  updateIntervalMs: 500, // 更新节流（毫秒）——不逐帧 set 触发 Vue 重渲染
+}
+// 跃迁光条：镜头飞行时背景星点拉成短线
+export const WARP = {
+  maxStretchPx: 26, // 线的最大长度（像素）
+  speedRef: 60, // 达到这个速度（世界单位/秒）线长封顶
+  minSpeed: 8, // 低于这个速度不出现（静止时不拉线）
+}
+
 // 形态切换与闲置巡航（阶段 4，设计 §5.13）：集中成一个对象，以后接设置界面就改这里
 export const FORM = {
   flatBelowZoom: 0.5, // 缩放比 z（镜头距离 ÷ 全景距离）低于它摊平

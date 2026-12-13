@@ -5,6 +5,7 @@ import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
 import {
   CAMERA,
+  COMET,
   DILATION,
   FORM,
   GHOST,
@@ -203,6 +204,13 @@ interface PlanetNode {
     toRadius: number
     elapsed: number
   } | null
+  // 彗尾（阶段 5，§5.9-6）：星球身后的渐隐光尾。points 的几何体在 createPlanet 建好
+  // （tailPoints 个顶点，复用 Float32Array 每帧重写位置与颜色）；材质 additive、不吃雾
+  tail: {
+    points: THREE.Points
+    positionAttribute: THREE.BufferAttribute
+    colorAttribute: THREE.BufferAttribute
+  }
   // 悬停锁定的速度倍率：1 = 跟着所在星团的流速，0 = 停住；每帧向目标平滑逼近
   hoverScale: number
   // 浮动用的局部时钟（秒），跟着所在星团的时间流速与自己的悬停锁定推进
@@ -1082,11 +1090,14 @@ export class StarScene {
       cluster.timeScale = timeScaleFor(proximity) * (hovered ? DILATION.hoverClusterTimeScale : 1)
       cluster.spread = spreadFor(proximity)
 
-      const orbitOpacity = orbitLineOpacityFor(proximity) * ghostScale
+      // 彗尾的配套（阶段 5，§5.9-6）：聚焦这个星团时整圈轨道线保留极淡不透明度——
+      // 星球拖着光尾走，没有整圈的线就看不出「轨道」了（可读性优先）
+      const isFocused = this.focusedCategoryId === cluster.id
+      const orbitOpacity = Math.max(orbitLineOpacityFor(proximity) * ghostScale, isFocused ? COMET.focusedOrbitOpacity : 0)
       for (const orbit of cluster.orbits) {
         orbit.line.scale.set(cluster.spread, 1, cluster.spread)
         orbit.material.opacity = orbitOpacity
-        // 远离时轨道线的不透明度是 0，看不见的线不画
+        // 远离时轨道线的不透明度是 0（非聚焦），看不见的线不画
         orbit.line.visible = orbitOpacity > 0
       }
 
@@ -1149,6 +1160,41 @@ export class StarScene {
 
       // 自转
       node.mesh.rotation.y += visual.spin * dt
+
+      // 彗尾（阶段 5）：点列沿「轨道运动反方向」排布（切向的符号由角速度决定）。
+      // 位置相对星球本体（组局部坐标：星球在组原点），半径与 bob 由星球当前的轨道参数现算。
+      // 透明度沿尾部衰减到 0（顶点色 × additive 混合）。拖拽中星球不动，彗尾贴着星球
+      {
+        const cometRadius = node.migration
+          ? (() => {
+              const m = node.migration!
+              const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
+              const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+              return m.fromRadius + (m.toRadius - m.fromRadius) * k
+            })()
+          : ringRadius(node.ring, cluster.spread)
+        const angleStep = node.orbitSpeed >= 0 ? -1 : 1
+        const spacing = LAYOUT.planetRadius * 0.55
+        const positions = node.tail.positionAttribute
+        const colors = node.tail.colorAttribute
+        const headColor = this.tmpColor.copy(node.material.emissive)
+        for (let i = 0; i < COMET.tailPoints; i++) {
+          const back = (i + 1) * spacing
+          const a = node.orbitAngle + angleStep * (back / Math.max(cometRadius, 0.001))
+          const fade = 1 - i / COMET.tailPoints
+          // 彗尾点的世界位置相对星球本体：组挂在星团组下，本体的局部原点是星球中心
+          positions.setXYZ(
+            i,
+            Math.cos(a) * cometRadius - Math.cos(node.orbitAngle) * cometRadius,
+            0,
+            Math.sin(a) * cometRadius - Math.sin(node.orbitAngle) * cometRadius
+          )
+          colors.setXYZ(i, headColor.r * fade, headColor.g * fade, headColor.b * fade)
+        }
+        positions.needsUpdate = true
+        colors.needsUpdate = true
+        node.tail.points.visible = node.dim > 0.05
+      }
 
       // 颜色与光晕过渡
       node.material.color.lerp(this.tmpColor.setHex(visual.color), 0.08)
@@ -1664,6 +1710,30 @@ export class StarScene {
     scanRing.visible = false
     group.add(scanRing)
 
+    // 彗尾（阶段 5，§5.9-6）：tailPoints 个点沿轨道切向的反方向排成一条渐隐带。
+    // 位置每帧重写（星球在动）；颜色是一次性的头部色 × 沿点序衰减——头部色跟状态色走，每帧也重写
+    const tailCount = COMET.tailPoints
+    const tailPositions = new Float32Array(tailCount * 3)
+    const tailColors = new Float32Array(tailCount * 3)
+    const tailGeometry = new THREE.BufferGeometry()
+    const tailPositionAttribute = new THREE.BufferAttribute(tailPositions, 3)
+    const tailColorAttribute = new THREE.BufferAttribute(tailColors, 3)
+    tailGeometry.setAttribute('position', tailPositionAttribute)
+    tailGeometry.setAttribute('color', tailColorAttribute)
+    const tailMaterial = new THREE.PointsMaterial({
+      map: this.shared.haloTexture,
+      size: 0.9,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: COMET.tailOpacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+    this.disposables.push(tailGeometry, tailMaterial)
+    const tailPoints = new THREE.Points(tailGeometry, tailMaterial)
+    group.add(tailPoints)
+
     // 图标（加载失败时用站名首字）
     const iconSprite = createCharSprite((site.name.trim() || '?').charAt(0).toUpperCase(), this.disposables)
     group.add(iconSprite)
@@ -1711,6 +1781,11 @@ export class StarScene {
       // 迁移不在重建路径上：迁移是「节点不动、槽位参数插值」的操作（planetMigrations），
       // 重建意味着 rank 已经变了、节点按新 rank 全部重建，没有迁移可言
       migration: null,
+      tail: {
+        points: tailPoints,
+        positionAttribute: tailPositionAttribute,
+        colorAttribute: tailColorAttribute
+      },
       hoverScale: 1,
       bobTime,
       heat,
