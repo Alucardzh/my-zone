@@ -228,6 +228,12 @@ export const GHOST = {
   planetOpacity: 0.08,
 }
 
+// 快速定位的结果列表与输入节奏（设计文档 §5.8）
+export const SEARCH = {
+  maxRows: 8, // 结果列表最多渲染的行数，超出部分在容器内滚动
+  debounceMs: 120, // 搜索词变化的防抖间隔（毫秒）：连续输入只在停顿这么久后重算筛选集（Task 6 用在 watch 上）
+}
+
 // 瞄准框常量：锁定星球时盖在它上面的角括号图层（scene/Reticle.ts）。
 // 单位：sizePx / cornerLenPx / cornerGapPx / strokeWidthPx / labelFontPx / sublabelFontPx 为 CSS 像素，
 // enterSeconds / fadeSeconds 为秒，color 是十六进制色值（--primary-400 的值），其余无单位

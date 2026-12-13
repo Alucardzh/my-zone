@@ -38,12 +38,52 @@
           search
         </span>
         <input
+          ref="searchInputRef"
           v-model="searchQuery"
           class="w-full rounded-full border border-white/10 bg-[#0a0f1c]/80 py-2.5 pl-11 pr-4 text-sm font-medium text-slate-100 placeholder-slate-500 backdrop-blur-md transition-colors focus:border-primary-400 focus:outline-none"
           :placeholder="getSearchPlaceholder()"
           type="search"
+          @keydown="onSearchKeydown"
           @keyup.enter="handleSearch"
         />
+
+        <!-- 快速定位结果列表（仅本地模式）：状态圆点 + 高亮名字 + 右侧所属星团；星团行用主色圆点 + 「星团」角标。
+             最多 SEARCH.maxRows 行，超出部分容器内滚动 -->
+        <div
+          v-show="showSearchResults"
+          class="absolute inset-x-0 top-full z-30 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-white/10 bg-[#0a0f1c]/95 py-2 shadow-2xl backdrop-blur-xl"
+        >
+          <!-- 空态：设计文档没规定无结果时的样式，这里选一行提示——比悄悄关掉列表更能给输入反馈 -->
+          <p v-if="searchResults.length === 0" class="px-4 py-3 text-sm text-slate-500">没有匹配的星球</p>
+          <button
+            v-for="(row, index) in searchResults"
+            :key="`${row.target.kind}-${row.target.id}`"
+            type="button"
+            :class="[
+              'flex w-full items-center gap-3 px-4 py-2 text-left text-sm transition-colors',
+              index === activeRowIndex ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5'
+            ]"
+            @click="activateRow(row)"
+          >
+            <span
+              v-if="row.target.kind === 'cluster'"
+              class="size-2 flex-shrink-0 rounded-full"
+              :style="{ backgroundColor: accentForCategory(row.target.id), boxShadow: `0 0 8px ${accentForCategory(row.target.id)}` }"
+            ></span>
+            <span v-else :class="['size-2 flex-shrink-0 rounded-full', statusDotClass(row.target.id)]"></span>
+            <span class="min-w-0 flex-1 truncate">
+              <template v-for="(part, partIndex) in highlightParts(row.label, searchQuery)" :key="partIndex">
+                <mark v-if="part.hit" class="bg-transparent font-semibold text-primary-400">{{ part.text }}</mark>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </span>
+            <span
+              v-if="row.target.kind === 'cluster'"
+              class="flex-shrink-0 rounded-full border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-400"
+            >星团</span>
+            <span class="max-w-32 flex-shrink-0 truncate text-xs text-slate-500">{{ row.sublabel }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -145,7 +185,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useWebsitesStore } from '@/stores/websites'
 import { useAuthStore } from '@/stores/auth'
@@ -154,6 +194,11 @@ import { useToastStore } from '@/stores/toast'
 import { dumpWebsitesApi, loadWebsitesApi } from '@/api/websites'
 import { checkSearXNGHealth, getSearXNGConfig } from '@/api/system'
 import { useClickOutside } from '@/composables/useClickOutside'
+import { ConnectionStatus, type Category } from '@/types'
+import { matchTargets, highlightParts, type SearchTarget, type SearchResult } from '@/components/galaxy/core/search'
+import { parseHeatAt } from '@/components/galaxy/core/heat'
+import { accentForCategory } from '@/components/galaxy/accents'
+import { SEARCH } from '@/components/galaxy/settings'
 
 const router = useRouter()
 const websitesStore = useWebsitesStore()
@@ -258,8 +303,193 @@ const handleSearch = () => {
   }
 }
 
+// ============ 快速定位（设计 §5.8，仅本地模式） ============
+const searchInputRef = ref<HTMLInputElement>()
+
+/** 列表高亮行：写经 uiStore.searchActiveRow（Task 6 的编排要读它），读走本地视图 */
+const activeRowIndex = computed(() => Math.min(uiStore.searchActiveRow, Math.max(searchResults.value.length - 1, 0)))
+
+/** 状态圆点的类名：与 GalaxyView 图例的四个状态一致（未检测 = 灰蓝） */
+const STATUS_DOT: Record<ConnectionStatus, string> = {
+  [ConnectionStatus.UNTESTED]: 'bg-slate-400',
+  [ConnectionStatus.CHECKING]: 'bg-amber-400 animate-pulse',
+  [ConnectionStatus.AVAILABLE]: 'bg-emerald-400',
+  [ConnectionStatus.BACKUP_AVAILABLE]: 'bg-emerald-400 ring-2 ring-sky-400',
+  [ConnectionStatus.UNAVAILABLE]: 'bg-slate-600'
+}
+
+const statusDotClass = (websiteId: number): string => {
+  const site = websitesStore.websites.find(w => w.id === websiteId)
+  return STATUS_DOT[site?.connectionStatus?.urlStatus ?? ConnectionStatus.UNTESTED]
+}
+
+/** 主机名（给锁定条目用）；解析失败时退化用整个字符串，与 core/search.ts 的 planetUrlText 同口径 */
+const hostOf = (url: string): string => {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+/** 搜索目标从 store 全量构造：被隐藏星团的星球也进列表（hiddenCluster 标记），预览沙盒的模拟数据照常工作 */
+const buildSearchTargets = (): { planets: SearchTarget[]; clusters: SearchTarget[] } => {
+  const planets: SearchTarget[] = []
+  const clusters: SearchTarget[] = []
+
+  const categoryById = new Map<number, Category>()
+  for (const category of websitesStore.categories) {
+    categoryById.set(category.id, category)
+    clusters.push({
+      kind: 'cluster',
+      id: category.id,
+      name: category.name,
+      planetCount: 0,
+      heat: 0,
+      hiddenCluster: websitesStore.isCategoryHidden(category.id)
+    })
+  }
+
+  for (const site of websitesStore.websites) {
+    const categoryId = site.category_id
+    if (categoryId === undefined) continue
+    const category = categoryById.get(categoryId)
+    if (!category) continue
+
+    const cluster = clusters.find(c => c.id === categoryId)
+    if (cluster && cluster.kind === 'cluster') cluster.planetCount += 1
+
+    planets.push({
+      kind: 'planet',
+      id: site.id,
+      name: site.name,
+      url: site.url,
+      clusterId: categoryId,
+      clusterName: category.name,
+      heat: site.heat ?? 0,
+      heatAt: parseHeatAt(site.heat_at),
+      hiddenCluster: websitesStore.isCategoryHidden(categoryId)
+    })
+  }
+
+  return { planets, clusters }
+}
+
+const searchResults = computed<SearchResult[]>(() => {
+  const query = websitesStore.searchQuery.trim()
+  if (searchMode.value !== 'local' || query === '') return []
+  const { planets, clusters } = buildSearchTargets()
+  return matchTargets(query, planets, clusters, Date.now()).slice(0, SEARCH.maxRows)
+})
+
+// 列表显隐只看本地模式与搜索词：无结果时显示空态（设计未规定，选「空态提示」而非隐藏，见模板注释）
+const showSearchResults = computed(() => searchMode.value === 'local' && websitesStore.searchQuery.trim() !== '')
+
+// 查询词或模式变化 → 高亮行归 0（默认高亮第一行）
+watch([() => websitesStore.searchQuery, searchMode], () => {
+  uiStore.searchActiveRow = 0
+})
+
+/** ↑↓ 移动高亮（循环）；挂在搜索框的 keydown 上 */
+const moveActiveRow = (delta: number) => {
+  const total = searchResults.value.length
+  if (total === 0) return
+  uiStore.searchActiveRow = (uiStore.searchActiveRow + delta + total) % total
+}
+
+/** 定位/打开一行（Enter 与点击共用）：Task 6 接入 store 动作 uiStore.requestLocate，本阶段先打日志桩 */
+const locate = (row: SearchResult) => {
+  if (row.target.kind === 'planet') {
+    const locked = uiStore.lockedPlanet
+    const alreadyLocked =
+      locked !== null &&
+      locked.planetId === row.target.id &&
+      locked.clusterId === row.target.clusterId
+    if (alreadyLocked) {
+      // 再按回车打开：与星球单击同一路径（优先访 URL + 记录访问）
+      const website = websitesStore.websites.find(w => w.id === row.target.id)
+      if (website) {
+        void websitesStore.recordVisit(website.id)
+        window.open(websitesStore.getPreferredUrl(website), '_blank')
+      }
+      return
+    }
+    uiStore.setLockedPlanet({
+      planetId: row.target.id,
+      clusterId: row.target.clusterId,
+      name: row.target.name,
+      host: hostOf(row.target.url)
+    })
+    console.log('[阶段2桩] locate', row.target.id, row.target.name)
+  } else {
+    console.log('[阶段2桩] focus cluster', row.target.id)
+  }
+}
+
+/** 结果行点击 = 同 Enter */
+const activateRow = (row: SearchResult) => {
+  locate(row)
+}
+
+/** 搜索框的键盘：↑↓ 移动高亮、Enter 定位/打开、Esc 清除。百度 / SearXNG 模式不拦 Enter（外部行为与现状一致） */
+const onSearchKeydown = (event: KeyboardEvent) => {
+  if (searchMode.value !== 'local') return
+
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (searchResults.value.length === 0) return
+    event.preventDefault() // 光标别在输入框里乱跑
+    moveActiveRow(event.key === 'ArrowDown' ? 1 : -1)
+    return
+  }
+
+  if (event.key === 'Enter') {
+    const row = searchResults.value[activeRowIndex.value]
+    if (row) locate(row)
+    return
+  }
+
+  if (event.key === 'Escape') {
+    // type="search" 的浏览器自带清空发生在我们之后：先自己清，随后 preventDefault 阻掉默认清空，避免清到 externalQuery
+    // （实际清的就是 websitesStore.searchQuery——searchQuery computed 在本地模式写的正是它）
+    event.preventDefault()
+    clearSearch()
+  }
+}
+
+/** Esc / 清空输入框：列表关闭、高亮归 0、瞄准框解除（场景恢复由 Task 6 的监听完成，镜头停在原地） */
+const clearSearch = () => {
+  websitesStore.searchQuery = ''
+  uiStore.searchActiveRow = 0
+  uiStore.setLockedPlanet(null)
+}
+
+// Ctrl/Cmd+K 或 / 聚焦搜索框：window 级监听（挂载注册、卸载摘除）。
+// / 仅在目标不是输入框/文本域时拦截——在别的输入框里打字不能被抢走
+const onWindowKeydown = (event: KeyboardEvent) => {
+  const target = event.target
+  const inEditable =
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('input, textarea, select'))
+
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+    return
+  }
+
+  if (event.key === '/' && !inEditable) {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onWindowKeydown)
   checkSearXNGAvailability()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onWindowKeydown)
 })
 
 const userAvatar = computed(() => {
