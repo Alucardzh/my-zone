@@ -107,8 +107,8 @@ export function matchTargets(
 }
 
 /**
- * 把 label 按查询词切成高亮片段：命中段 hit 为 true、文本为小写后的查询词，
- * 前后段保留原文；大小写不敏感，只在首次出现处切一刀；没命中（含空查询）返回单个 hit: false 片段。
+ * 把 label 按查询词切成高亮片段：命中段 hit 为 true、文本保留 label 的原文（大小写不变），
+ * 前后段原样保留；大小写不敏感，只在首次出现处切一刀；没命中（含空查询）返回单个 hit: false 片段。
  */
 export function highlightParts(label: string, query: string): Array<{ text: string; hit: boolean }> {
   const q = query.trim().toLowerCase()
@@ -120,7 +120,7 @@ export function highlightParts(label: string, query: string): Array<{ text: stri
   if (index > 0) {
     parts.push({ text: label.slice(0, index), hit: false })
   }
-  parts.push({ text: q, hit: true })
+  parts.push({ text: label.slice(index, index + q.length), hit: true })
   if (index + q.length < label.length) {
     parts.push({ text: label.slice(index + q.length), hit: false })
   }

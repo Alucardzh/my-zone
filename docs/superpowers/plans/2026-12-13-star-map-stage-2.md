@@ -87,7 +87,7 @@ frontend/src/components/galaxy/dev/                      不动（预览页沿�
   5. 星团名匹配产生 `kind: 'cluster'` 行且排在星球行之后；
   6. 网址取主机名与路径匹配（`https://example.com/a/b?q=1` 里 `a/b` 命中、query 串不参与）；
   7. 大小写不敏感（`GITHUB` 命中 `GitHub`）；
-  8. `highlightParts('GitHub', 'hub')` → `[{ text: 'Git', hit: false }, { text: 'hub', hit: true }]`；没命中时单片段。
+  8. `highlightParts('GitHub', 'hub')` → `[{ text: 'Git', hit: false }, { text: 'Hub', hit: true }]`（命中段保留原文大小写——2026-12-13 控制者更正，原写的 `hub` 是措辞错误）；没命中时单片段。
 - [ ] **Step 2: 跑测试确认失败**：`cd frontend && npm test -- src/components/galaxy/core/__tests__/search.test.ts`，预期 FAIL（模块不存在）。
 - [ ] **Step 3: 实现** `core/search.ts`（纯函数，不依赖 three.js / Vue / DOM；数值不新增——排序权重用「先按 matchKind 分组」表达，不用魔数）。
 - [ ] **Step 4: 跑测试确认通过**；再跑整套 `npm test`。

@@ -120,7 +120,7 @@ describe('highlightParts', () => {
   it('命中时切开，命中段 hit 为 true（GitHub / hub）', () => {
     expect(highlightParts('GitHub', 'hub')).toEqual([
       { text: 'Git', hit: false },
-      { text: 'hub', hit: true },
+      { text: 'Hub', hit: true }, // 命中段保留原文大小写（控制者 2026-12-13 裁定；计划用例 8 原写成小写查询词，已更正）
     ])
   })
   it('没命中返回单个未命中片段', () => {
@@ -133,7 +133,7 @@ describe('highlightParts', () => {
   it('大小写不敏感：HUB 也能切开，命中段保留原文', () => {
     expect(highlightParts('GitHub', 'HUB')).toEqual([
       { text: 'Git', hit: false },
-      { text: 'hub', hit: true },
+      { text: 'Hub', hit: true }, // 命中段保留原文大小写（控制者 2026-12-13 裁定；计划用例 8 原写成小写查询词，已更正）
     ])
   })
   it('多次出现只在首次出现处切一刀', () => {
@@ -143,9 +143,9 @@ describe('highlightParts', () => {
       { text: 'ab', hit: false },
     ])
   })
-  it('命中在开头时不产生空片段（命中段按小写查询词展示，前后段保留原文）', () => {
+  it('命中在开头时不产生空片段（命中段保留原文，前后段保留原文）', () => {
     expect(highlightParts('GitHub', 'git')).toEqual([
-      { text: 'git', hit: true },
+      { text: 'Git', hit: true },
       { text: 'Hub', hit: false },
     ])
   })
