@@ -19,7 +19,6 @@ export interface RouteParticleRoute {
   // 星团主色（#rrggbb）
   color: string
 }
-
 /** 一批航线的缓冲区与材质：setRoutes 整体换掉 */
 interface Buffers {
   geometry: THREE.BufferGeometry
@@ -27,7 +26,17 @@ interface Buffers {
   // 微粒的位置（xyz）：起点是原点，update 每帧按「终点 × 进度」改写
   positions: Float32Array
   positionAttribute: THREE.BufferAttribute
-  routes: Array<{ to: THREE.Vector3; speed: number; phases: number[] }>
+  // 每条航线建缓冲时算好的基础颜色（星团主色 × 基础亮度）与星团 id：setRouteBrightness 按它找航线，
+  // 顶点颜色 = 基础颜色 × 亮度乘子，直接重写、不累乘
+  routes: Array<{ to: THREE.Vector3; speed: number; phases: number[]; id: number; baseColor: THREE.Color }>
+}
+
+/**
+ * 微粒在航线上的相位索引 → 顶点颜色下标：同一条航线上第 particle 颗微粒占 colors 里的一段。
+ * setRouteBrightness 按它逐条改写颜色，不重建缓冲区
+ */
+function colorOffset(routeIndex: number, particle: number, perRoute: number): number {
+  return (routeIndex * perRoute + particle) * 3
 }
 
 /** 按航线建缓冲区：每颗微粒的颜色与相位在这里定下，位置先都放在原点；材质用 dotTexture 把点画成圆形的软点 */
@@ -43,12 +52,12 @@ function buildRoutes(routes: readonly RouteParticleRoute[], dotTexture: THREE.Te
     const phases: number[] = []
     for (let particle = 0; particle < perRoute; particle++) {
       phases.push(particlePhase(particle, perRoute, route.id))
-      const offset = (index * perRoute + particle) * 3
+      const offset = colorOffset(index, particle, perRoute)
       colors[offset] = color.r
       colors[offset + 1] = color.g
       colors[offset + 2] = color.b
     }
-    return { to: route.to.clone(), speed, phases }
+    return { to: route.to.clone(), speed, phases, id: route.id, baseColor: color }
   })
 
   const geometry = new THREE.BufferGeometry()
@@ -79,6 +88,9 @@ export class RouteParticles {
   private readonly dotTexture = createDotTexture()
 
   private buffers = buildRoutes([], this.dotTexture)
+  // 每条航线当前的亮度乘子（下标与 buffers.routes 对齐）：值没变就不改写颜色，
+  // 免得稳定帧里每帧都重新上传顶点颜色
+  private lastMultipliers: number[] = []
 
   constructor() {
     this.points = new THREE.Points(this.buffers.geometry, this.buffers.material)
@@ -93,6 +105,30 @@ export class RouteParticles {
     this.buffers = buildRoutes(routes, this.dotTexture)
     this.points.geometry = this.buffers.geometry
     this.points.material = this.buffers.material
+    // 乘子跟着航线重置：新的顶点颜色就是乘子 1 的样子
+    this.lastMultipliers = this.buffers.routes.map(() => 1)
+  }
+
+  /**
+   * 一条航线的亮度乘子（0–1，1 = 原样；搜索筛选时按所在星团的幽灵缩放调，见 StarScene.update）：
+   * 只改写该航线各颗微粒的顶点颜色（建航线时算好的基础颜色 × 乘子，直接重写不累乘），不重建缓冲区与材质。
+   * 乘子没变时什么都不写；航线不存在（隐藏的星团没有微粒航线）时也什么都不做
+   */
+  setRouteBrightness(routeId: number, multiplier: number): void {
+    const perRoute = RENDER.routeParticlesPerRoute
+    const colors = this.buffers.geometry.getAttribute('color') as THREE.BufferAttribute
+    for (let index = 0; index < this.buffers.routes.length; index++) {
+      const route = this.buffers.routes[index]
+      if (route.id !== routeId) continue
+      if (this.lastMultipliers[index] === multiplier) return
+      this.lastMultipliers[index] = multiplier
+      const { r, g, b } = route.baseColor
+      for (let particle = 0; particle < perRoute; particle++) {
+        colors.setXYZ(colorOffset(index, particle, perRoute) / 3, r * multiplier, g * multiplier, b * multiplier)
+      }
+      colors.needsUpdate = true
+      return
+    }
   }
 
   /** time 是场景时钟（秒）：按它算每颗微粒在航线上的位置 */
@@ -104,7 +140,7 @@ export class RouteParticles {
       const route = routes[index]
       for (let particle = 0; particle < perRoute; particle++) {
         const progress = particleProgress(time, route.speed, route.phases[particle])
-        const offset = (index * perRoute + particle) * 3
+        const offset = colorOffset(index, particle, perRoute)
         // 起点是原点：位置 = 终点 × 进度
         positions[offset] = route.to.x * progress
         positions[offset + 1] = route.to.y * progress

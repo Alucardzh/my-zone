@@ -6,6 +6,7 @@ import { ConnectionStatus } from '@/types'
 import {
   CAMERA,
   DILATION,
+  GHOST,
   LABELS,
   LAYOUT,
   ORBIT,
@@ -141,6 +142,15 @@ export interface StarMapDebug {
 /** 某个连接状态的配色与动画参数：查 settings.ts 里的 PLANET_STATUS */
 const statusVisual = (status: ConnectionStatus): PlanetStatusVisual => PLANET_STATUS[status]
 
+/**
+ * 星团幽灵化的亮度缩放（0–1，1 = 原样）：ghost 星团按 (1 − ghostLevel × (1 − GHOST.planetOpacity)) 缩放，
+ * 非 ghost 星团恒为 1。cluster 缺省（微粒所属的星团不在场景里，类型上的可能）时按原样算。
+ */
+function clusterGhostScale(cluster: { ghost: boolean; ghostLevel: number } | undefined): number {
+  if (!cluster || !cluster.ghost) return 1
+  return 1 - cluster.ghostLevel * (1 - GHOST.planetOpacity)
+}
+
 /** 重建场景时按星球 id 续上的状态（见 setData）：不续的话它们都归零，星球会跳一下 */
 interface PlanetState {
   // 上下浮动与闪烁的相位
@@ -225,6 +235,19 @@ interface ClusterNode {
   spread: number
   // 轨道环，每环一条线；几何体是基础半径，展开靠缩放
   orbits: Array<{ line: THREE.LineLoop; material: THREE.LineBasicMaterial }>
+  // 搜索筛选的幽灵化：这个星团是否变幽灵（无匹配星球时，见 setDimmed）。初值 false，setDimmed 每次重设
+  ghost: boolean
+  // 幽灵化的当前程度（0 = 原样，1 = 幽灵目标）：每帧按 0.12 平滑逼近（与星球淡化一致）。
+  // 核心自发光、核心光晕、轨道线、星云、航线与航线微粒按它缩放，只改透明度，不改几何与拾取
+  ghostLevel: number
+  // 核心光晕精灵：幽灵化时与核心一起压暗（建组时挂上，之后不换）
+  coreHalo: THREE.Sprite
+  // 星云精灵与其基准不透明度：幽灵化时按「基准 × 幽灵缩放」重写，基准存着免得逐帧累乘（建组时挂上，之后不换）
+  nebula: THREE.Sprite
+  nebulaBaseOpacity: number
+  // 航线细线（主星 → 星团核心）的材质与基准不透明度：幽灵化时与航线微粒一起压暗。
+  // 隐藏的分类不画航线，为 null
+  routeLine: { material: THREE.LineBasicMaterial; baseOpacity: number } | null
 }
 
 export class StarScene {
@@ -309,6 +332,8 @@ export class StarScene {
   private editMode = false
   private dropClusterId: number | null = null
   private hover: Pick = null
+  // 搜索高亮集（setSearchHighlight 记下）：其中的星球的名字强制显示，见 updateLabels
+  private readonly searchHighlight = new Set<number>()
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement) {
@@ -376,6 +401,12 @@ export class StarScene {
 
     this.clearObjects()
 
+    // 搜索筛选的状态不跨重建续：重建之后 GalaxyView 会立刻重新调 setDimmed / setSearchHighlight
+    //（见 Task 6 的接线），这里把高亮集清空——新节点重新起步，等调用方重设，
+    // 不然旧集里的 id 对不上新节点，筛选状态会静默丢失或错乱。
+    // 星团级幽灵化（ghost / ghostLevel）随旧节点一起释放，新建的星团初值即「原样」
+    this.searchHighlight.clear()
+
     // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动；主色只由分类 id 决定
     const layouts = data.categories.map(category => {
       const sites = data.websites
@@ -411,6 +442,8 @@ export class StarScene {
       if (!placement) return
       const { category, accent } = layout
       const center = new THREE.Vector3(placement.position.x, placement.position.y, placement.position.z)
+      // 航线细线的材质与基准不透明度（隐藏的分类没有航线，为 null）：下面建航线时赋值
+      let routeLine: ClusterNode['routeLine']
 
       const group = new THREE.Group()
       group.position.copy(center)
@@ -440,7 +473,8 @@ export class StarScene {
       const nebula = new THREE.Sprite(nebulaMaterial)
       nebula.scale.setScalar(spec.radius * 3.4)
       group.add(nebula)
-
+      // 幽灵化每帧按「基准 × 缩放」重写不透明度，基准在这里记下
+      const nebulaBaseOpacity = 0.2
       // 星团核心：半径随星球数变大。
       // 核心是发光体，不吃雾：全景距离上雾会吃掉一半亮度，冷色主色的核心永远过不了辉光门槛
       // （主星、航线微粒同理；星球、航线、光晕精灵照旧吃雾）
@@ -469,7 +503,6 @@ export class StarScene {
       const coreHalo = new THREE.Sprite(coreHaloMaterial)
       coreHalo.scale.setScalar(7.5)
       group.add(coreHalo)
-
       // 星团名称不在这里画：由 DOM 标注图层显示（见 labelItems）
       // 轨道环：几何体是满展开时的半径，与星球所在的环共用 ringRadius；
       // 每帧按星团的展开程度缩放、按接近度调不透明度
@@ -526,15 +559,20 @@ export class StarScene {
       if (category.visible) {
         const routeGeometry = new THREE.BufferGeometry().setFromPoints([this.origin, center])
         const share = heatShare(spec.heat, maxHeat)
+        const routeBaseOpacity = RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * share
         const routeMaterial = new THREE.LineBasicMaterial({
           color: accent,
           transparent: true,
-          opacity: RENDER.routeBaseOpacity + RENDER.routeHeatOpacity * share
+          opacity: routeBaseOpacity
         })
         // 航线上的微粒：从主星流向星团，速度与亮度随热度占比升高
         particleRoutes.push({ id: category.id, to: center, heatShare: share, color: accent })
         this.disposables.push(routeGeometry, routeMaterial)
         this.rootGroup.add(new THREE.Line(routeGeometry, routeMaterial))
+        // 幽灵化每帧按「基准 × 缩放」重写不透明度，基准在这里记下
+        routeLine = { material: routeMaterial, baseOpacity: routeBaseOpacity }
+      } else {
+        routeLine = null
       }
 
       this.clusters.set(category.id, {
@@ -558,7 +596,14 @@ export class StarScene {
         proximity: 0,
         timeScale: timeScaleFor(0),
         spread: spreadFor(0),
-        orbits
+        orbits,
+        // 幽灵化初值对应「原样」；之后每帧向 setDimmed 设的目标平滑逼近
+        ghost: false,
+        ghostLevel: 0,
+        coreHalo,
+        nebula,
+        nebulaBaseOpacity,
+        routeLine
       })
     })
 
@@ -584,10 +629,35 @@ export class StarScene {
     }
   }
 
-  /** 搜索淡化：keepIds 为 null 时不淡化；否则只有其中的星球保持亮度 */
-  setDimmed(keepIds: ReadonlySet<number> | null): void {
+  /**
+   * 搜索淡化与星团幽灵化（GalaxyView 在 searchQuery 变化与重建之后调用）。
+   * keepIds 为 null 时不淡化；否则只有其中的星球保持亮度，其余降到 GHOST.planetOpacity。
+   * ghostClusterIds 为空 / 缺省时所有星团保持原样（行为与只淡化星球时完全一致）；
+   * 给了时这些星团的核心自发光、核心光晕、轨道线、星云、航线细线与航线微粒按 GHOST.planetOpacity 缩放
+   * （每帧向目标平滑逼近、只改透明度，不改几何与拾取，见 update），非 ghost 星团不受影响。
+   * 星球的淡化仍走 dimTarget：keep 集是「星球 id ∪ 星团行 id」，ghost 星团里 keep 集为空即全部星球都暗。
+   * 重建（setData）会把 ghost 与 searchHighlight 一并清空，由调用方随后重设这两组状态。
+   */
+  setDimmed(keepIds: ReadonlySet<number> | null, ghostClusterIds?: ReadonlySet<number> | null): void {
     for (const node of this.planets.values()) {
-      node.dimTarget = keepIds === null || keepIds.has(node.id) ? 1 : 0.16
+      node.dimTarget = keepIds === null || keepIds.has(node.id) ? 1 : GHOST.planetOpacity
+    }
+    for (const cluster of this.clusters.values()) {
+      cluster.ghost = ghostClusterIds != null && ghostClusterIds.has(cluster.id)
+    }
+  }
+
+  /**
+   * 搜索高亮集（GalaxyView 在 searchQuery 变化与重建之后调用）：其中的星球即使被淡化、
+   * 即使所在星团还没被镜头接近，名字也强制显示（见 updateLabels）。
+   * 重建（setData）会把 ghost 与 searchHighlight 一并清空，由调用方随后重设这两组状态。
+   */
+  setSearchHighlight(planetIds: ReadonlySet<number> | null): void {
+    this.searchHighlight.clear()
+    if (planetIds) {
+      for (const id of planetIds) {
+        this.searchHighlight.add(id)
+      }
     }
   }
 
@@ -712,7 +782,7 @@ export class StarScene {
 
     const aspect = this.width / this.height
 
-    // 星团：核心呼吸 + 拖拽目标高亮 + 时间膨胀
+    // 星团：核心呼吸 + 拖拽目标高亮 + 时间膨胀 + 搜索幽灵化
     for (const cluster of this.clusters.values()) {
       const isDropTarget = this.dropClusterId === cluster.id
       // 基准半径随星球数变大；拖拽落点在它上面再放大
@@ -726,22 +796,42 @@ export class StarScene {
       // 悬停在这个星团上（没悬停到具体星球）时，整个星团再放慢一档
       const hovered = this.hover?.kind === 'cluster' && this.hover.id === cluster.id
       cluster.proximity = proximity
+
+      // 搜索幽灵化：ghost 星团的核心自发光、核心光晕、轨道线、星云、航线细线与航线微粒
+      // 按 clusterGhostScale 缩放（只改透明度，不改几何与拾取）。ghostLevel 的平滑系数与
+      // 星球淡化是同一个 0.12，两样一起渐暗渐亮；接近度本来逐帧算，幽灵缩放跟着它一起
+      // 每帧重写这些量，不用额外的过渡状态
+      cluster.ghostLevel += ((cluster.ghost ? 1 : 0) - cluster.ghostLevel) * 0.12
+      const ghostScale = clusterGhostScale(cluster)
+
       // 核心的自发光：基准 + 呼吸，再按接近度调光。核心在全景里晕开，贴近之后是一块平的圆盘——
       // 不调暗的话聚焦画面正中是一团刺眼的亮光，压住旁边的星球和标注（与主星调光是同一个办法）。
       // 各星团按自己的接近度算，只有镜头贴近的那个暗下去；接近度跟着镜头走，本来就是平滑的，不用再平滑
       cluster.coreMaterial.emissiveIntensity =
         (RENDER.coreEmissiveBase + Math.sin(time * 1.6 + cluster.center.x) * RENDER.coreEmissivePulse) *
-        (1 - (1 - RENDER.coreFocusScale) * proximity)
+        (1 - (1 - RENDER.coreFocusScale) * proximity) *
+        ghostScale
+      // 核心光晕与星云：基准不透明度 × 幽灵缩放（基准在建组时记下，避免逐帧累乘）
+      cluster.coreHalo.material.opacity = RENDER.coreHaloOpacity * ghostScale
+      cluster.nebula.material.opacity = cluster.nebulaBaseOpacity * ghostScale
+      // 航线细线：与航线微粒一起压暗；隐藏的分类没有航线，为 null
+      if (cluster.routeLine) {
+        cluster.routeLine.material.opacity = cluster.routeLine.baseOpacity * ghostScale
+      }
+
       cluster.timeScale = timeScaleFor(proximity) * (hovered ? DILATION.hoverClusterTimeScale : 1)
       cluster.spread = spreadFor(proximity)
 
-      const orbitOpacity = orbitLineOpacityFor(proximity)
+      const orbitOpacity = orbitLineOpacityFor(proximity) * ghostScale
       for (const orbit of cluster.orbits) {
         orbit.line.scale.set(cluster.spread, 1, cluster.spread)
         orbit.material.opacity = orbitOpacity
         // 远离时轨道线的不透明度是 0，看不见的线不画
         orbit.line.visible = orbitOpacity > 0
       }
+
+      // 航线微粒：亮度乘上所在星团的幽灵缩放（速度不变——筛选只改透明度，不改轨道运动）
+      this.routeParticles.setRouteBrightness(cluster.id, ghostScale)
     }
 
     // 星球
@@ -1417,9 +1507,10 @@ export class StarScene {
    *   自己星团里的星球不挡它——星团名只有核心正下方一个锚点，自己的星球公转经过时每圈都要消失一下；
    *   星球名不带，避让规则不变。
    * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
-   * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出。
+   * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出；
+   *   搜索高亮集（setSearchHighlight）里的星球例外——被淡化也输出，且与悬停一样是 forced。
    * - 优先级是 折算热度 × heatWeight − 锚点到画面中心的像素距离；热度是 setData 那一刻折算好的，存在节点上。
-   *   悬停着的标注是 forced，排在所有候选的最前面，不靠优先级。
+   *   悬停或搜索高亮的标注是 forced，排在所有候选的最前面，不靠优先级。
    */
   private updateLabels(dt: number): void {
     const layer = this.labelLayer
@@ -1479,8 +1570,12 @@ export class StarScene {
       // shownPlanets 只产出显示着的星团里的星球，这里取不到只是类型上的可能
       const cluster = this.clusters.get(node.clusterId)
       if (!cluster) continue
-      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化
-      if (cluster.proximity <= LABELS.planetCandidateProximity || node.dimTarget !== 1) continue
+      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化——除非它在搜索高亮集里
+      //（setSearchHighlight 记下的筛选结果，即使星暗了名字也要跟着走）
+      const searchHighlighted = this.searchHighlight.has(node.id)
+      if (cluster.proximity <= LABELS.planetCandidateProximity || (node.dimTarget !== 1 && !searchHighlighted)) {
+        continue
+      }
 
       const hovered = this.hover?.kind === 'planet' && this.hover.id === node.id
       const frame = this.labelFrameAt(frames.length)
@@ -1488,8 +1583,11 @@ export class StarScene {
       frame.x = screen.x
       frame.y = screen.y + screen.radius + LABELS.leaderPx
       frame.priority = this.labelPriority(node.heat, frame.x, frame.y)
-      frame.baseOpacity = iconOpacityFor(cluster.proximity)
-      frame.forced = hovered
+      // 搜索高亮的名字按设计要「强制显示」：基准不透明度给足 1，不吃远处的图标减淡
+      //（悬停例外维持原样：跟着接近度走）
+      frame.baseOpacity = searchHighlighted ? 1 : iconOpacityFor(cluster.proximity)
+      // 悬停与搜索高亮都是例外：一定显示（不参与避让）、画在最上层
+      frame.forced = hovered || searchHighlighted
       frame.highlight = hovered
       // 星球名不带 ownerClusterId（池对象上一帧可能是星团名，要显式清掉）
       frame.ownerClusterId = undefined
