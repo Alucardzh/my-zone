@@ -22,6 +22,14 @@ export const useUIStore = defineStore('ui', () => {
   // 侧边栏触发「添加分类」对话框的请求计数
   const addCategoryRequest = ref(0)
 
+  // 「星图始终三维」开关（阶段 4，设计 §5.13）：打开则从不摊平，闲置巡航照常。
+  // 存本地存储；默认关闭（默认自适应）
+  const always3D = ref(localStorage.getItem('starmapAlways3D') === 'true')
+  const toggleAlways3D = () => {
+    always3D.value = !always3D.value
+    localStorage.setItem('starmapAlways3D', String(always3D.value))
+  }
+
   // 快速定位锁定的星球；null 表示没有锁定（瞄准框不显示、星球公转不冻结）
   const lockedPlanet = ref<LockedPlanetEntry | null>(null)
   const setLockedPlanet = (entry: LockedPlanetEntry | null) => {
@@ -131,6 +139,8 @@ export const useUIStore = defineStore('ui', () => {
     enterEditMode,
     exitEditMode,
     focusCategory,
+    always3D,
+    toggleAlways3D,
     initUI
   }
 })

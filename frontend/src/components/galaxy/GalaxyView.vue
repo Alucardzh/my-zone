@@ -125,14 +125,16 @@ import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMe
 import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
 import { resolveMigrations, type MigrationCategory, type ResolvedMigration } from './core/migrationPipeline'
+import { shouldEnterCruise, type CruiseBlockers } from './core/cruise'
 import { type PlanetRankInput } from './core/clusterOrbits'
 import { mergeMigrations } from './core/ranking'
 import { matchTargets, type SearchTarget } from './core/search'
 import { STATUS_DOT } from './core/statusColors'
 import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
-import { CameraRig, sameView } from './core/cameraRig'
+import { CameraRig, sameView, type CameraState } from './core/cameraRig'
 import {
+  FORM,
   MIGRATION, CAMERA, PICKING, SEARCH } from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
@@ -433,6 +435,9 @@ const animate = (now: number) => {
   const dt = Math.min((now - lastTime) / 1000, 0.1)
   lastTime = now
 
+  // 形态判定与闲置巡航（阶段 4）：先推进状态机（可能改目标方位角），再推进镜头
+  updateFlatnessTarget()
+  updateCruise()
   // 镜头：范围 → 视场 → 推进一帧 → 写进相机
   rig.setBounds(scene.bounds())
   rig.setLens((scene.camera.fov * Math.PI) / 180, scene.camera.aspect)
@@ -597,6 +602,7 @@ const endGesture = () => {
 
 // 所有按键的按下处理；labelPick 非空表示这次按下发生在某个标注上，目标就是它（标注等同它的目标）
 const onPointerDown = (event: PointerEvent, labelPick: Pick | null = null) => {
+  markInput()
   // 只拦中键的默认行为：Linux 上 Chrome 的中键自动滚动会吞掉后面的移动事件。
   // 左键不拦——拦了的话点画布就不再让搜索框失焦
   if (event.button === 1) event.preventDefault()
@@ -697,6 +703,7 @@ const movePinch = (event: PointerEvent) => {
 }
 
 const onPointerMove = (event: PointerEvent) => {
+  markInput()
   if (!scene || !rig) return
   const active = activePointers.get(event.pointerId)
 
@@ -819,6 +826,7 @@ const openMenuAt = (pick: Pick, x: number, y: number) => {
 }
 
 const onPointerUp = (event: PointerEvent) => {
+  markInput()
   // 先从活动指针表里移除：随后触发的 lostpointercapture 不会再收尾一次
   if (!activePointers.delete(event.pointerId)) return
 
@@ -884,6 +892,7 @@ const onPointerLeave = () => {
 // 滚轮：朝指针所在的位置推进 / 后退。
 // 监听挂在根元素上（不是画布）：指针停在标注节点上时滚轮事件不经过画布，挂在画布上就不缩放了
 const onWheel = (event: WheelEvent) => {
+  markInput()
   event.preventDefault()
   const ndc = updatePointer(event)
   rig?.zoom(event.deltaY > 0 ? CAMERA.wheelZoomStep : 1 / CAMERA.wheelZoomStep, ndc?.x ?? 0, ndc?.y ?? 0)
@@ -900,6 +909,7 @@ const onContextMenu = (event: MouseEvent) => {
 // 没聚焦：focusedCategoryId 本来就是 null，改它不会触发监听，所以直接飞——
 // 否则镜头被转过之后双击空白处什么都不发生
 const onDoubleClick = (event: MouseEvent) => {
+  markInput()
   const at = canvasPoint(event)
   if (!at || !scene || !rig) return
   if (pickOnScreen(at, scene.screenPoints()) !== null) return
@@ -910,6 +920,7 @@ const onDoubleClick = (event: MouseEvent) => {
 // Esc（焦点不在输入框 / 文本域里时）：右键菜单开着 → 只关菜单，星图不退出聚焦；
 // 否则正在聚焦某个星团 → 飞回全景
 const onKeyDown = (event: KeyboardEvent) => {
+  markInput()
   if (event.key !== 'Escape') return
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return
@@ -1129,6 +1140,8 @@ onMounted(() => {
   // 拿不到 pointerup 时的兜底：窗口失焦、标签页隐藏（隐藏时同时暂停渲染）
   window.addEventListener('blur', cancelAllPointers)
   document.addEventListener('visibilitychange', onVisibilityChange)
+  // 切走标签页再切回来：输入计时清零（§5.13——否则每次切回来画面都在转）
+  document.addEventListener('visibilitychange', () => { markInput() })
 
   // 尺寸变了，HUD 面板在画布里的位置也跟着变：等这一轮布局落定（nextTick）再量。
   // 宽高比变了，全景距离与聚焦距离都跟着变，镜头要重新取景：
@@ -1301,6 +1314,102 @@ watch(() => uiStore.focusedCategoryId, id => {
   if (id !== null && view.clusterId === null) return
   rig.flyTo(view.state)
 })
+
+// ============ 形态切换与闲置巡航（阶段 4，设计 §5.13） ============
+// 缩放驱动的形态判定（开关关闭时）：z < 0.5 摊平、z > 0.75 恢复立体，中间缓冲带保持当前目标（滞后）；
+// 闲置 60 秒进入巡航：保存当前视角与形态 → 平面先展开 → 全景环绕 1°/s；任何输入 1 秒飞回。
+
+// 最近一次输入的时间戳：指针 / 滚轮 / 键盘 / 触屏的监听里都会刷新
+let lastInputAt = performance.now()
+// 巡航状态
+let cruising = false
+// 进入巡航时保存的视角与形态目标（退出时恢复）
+let savedCameraState: CameraState | null = null
+let savedFlatnessTarget: number | null = null
+// 巡航环绕的角速度（弧度/秒）：FORM.cruiseSpeedDegPerSec
+const cruiseSpeedRadPerSec = (FORM.cruiseSpeedDegPerSec * Math.PI) / 180
+// 形态的当前目标（滞后判定用）：0 = 立体，1 = 平面
+let flatnessTarget = 0
+// 巡航恢复的飞行（退出时 1 秒飞回保存视角）
+let cruiseRecovering = false
+
+// 输入监听里统一刷新的入口
+const markInput = () => {
+  lastInputAt = performance.now()
+  if (cruising && !cruiseRecovering) exitCruise()
+}
+
+// 巡航的阻塞条件（§5.13 第 3 条）：编辑模式、搜索有词、有锁定、右键菜单开、指针按着
+const cruiseBlockers = (): CruiseBlockers => ({
+  editMode: uiStore.isEditMode,
+  hasSearchQuery: websitesStore.searchQuery.trim() !== '',
+  hasLockedPlanet: uiStore.lockedPlanet !== null,
+  menuOpen: menu.value.visible,
+  pointersDown: activePointers.size > 0
+})
+
+// 进入巡航：保存当前视角与形态目标；平面状态先展开回立体；飞到全景后开始环绕
+const enterCruise = () => {
+  if (!scene || !rig) return
+  cruising = true
+  savedCameraState = rig.current()
+  savedFlatnessTarget = flatnessTarget
+  // 平面状态先展开回立体（§5.13：平面状态下先展开回立体，再退到全景环绕）
+  if (flatnessTarget !== 0) {
+    flatnessTarget = 0
+    scene.setFlatnessTarget(0)
+  }
+  // 飞到全景（1 秒内到——之后开始环绕；飞完由 animate 里的环绕分支接管）
+  rig.flyTo(scene.focusView(null).state, FORM.recoverSeconds)
+}
+
+// 退出巡航：1 秒内飞回保存的视角、恢复该视角对应的形态（§5.13 第 2 条）
+const exitCruise = () => {
+  if (!scene || !rig || savedCameraState === null) return
+  cruising = false
+  cruiseRecovering = true
+  rig.flyTo(savedCameraState, FORM.recoverSeconds)
+  scene.setFlatnessTarget(savedFlatnessTarget ?? 0)
+  flatnessTarget = savedFlatnessTarget ?? 0
+  // 飞完解除恢复标记（flyTo 是固定时长缓动，recoverSeconds 后到位）
+  window.setTimeout(() => { cruiseRecovering = false }, FORM.recoverSeconds * 1000)
+}
+
+// 形态判定（非巡航时每帧在 animate 里调）：z 阈值 + 缓冲带滞后；开关打开时恒立体
+const updateFlatnessTarget = () => {
+  if (!scene || !rig) return
+  if (uiStore.always3D) {
+    if (flatnessTarget !== 0) {
+      flatnessTarget = 0
+      scene.setFlatnessTarget(0)
+    }
+    return
+  }
+  const z = rig.zoomRatio()
+  if (z < FORM.flatBelowZoom && flatnessTarget !== 1) {
+    flatnessTarget = 1
+    scene.setFlatnessTarget(1)
+  } else if (z > FORM.solidAboveZoom && flatnessTarget !== 0) {
+    flatnessTarget = 0
+    scene.setFlatnessTarget(0)
+  }
+  // 缓冲带内保持当前目标（滞后判定）
+}
+
+// 巡航每帧的推进（animate 里调）：进入检查 + 全景环绕
+const updateCruise = () => {
+  if (!scene || !rig) return
+  if (!cruising) {
+    // 不在巡航：检查该不该进入（恢复中的飞回不重入）
+    if (!cruiseRecovering && shouldEnterCruise((performance.now() - lastInputAt) / 1000, cruiseBlockers())) {
+      enterCruise()
+    }
+    return
+  }
+  // 巡航中：全景环绕（恒定角速度；直接推目标方位角——rig.orbit 是像素口径且会记流水算余势，
+  // 巡航的匀速环绕不该带余势）
+  rig.cruiseSpin(cruiseSpeedRadPerSec)
+}
 
 // ============ 排名迁移（阶段 3，设计 §5.7） ============
 // 热度变化（recordVisit 的乐观更新与接口回写都写 store）→ 去抖 0.5 秒 → 算迁移 →
