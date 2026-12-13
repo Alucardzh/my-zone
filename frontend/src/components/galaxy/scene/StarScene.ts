@@ -322,6 +322,8 @@ export class StarScene {
   private focusedCategoryId: number | null = null
 
   private readonly renderer: THREE.WebGLRenderer
+  // 跃迁光条用的上一帧镜头位置（阶段 5）：update 里每帧差分出速度
+  private readonly lastCameraPosition = new THREE.Vector3()
   // 后期处理（辉光）、背景（星空、星云、尘埃）与航线微粒：都不随数据重建，dispose 时释放
   private readonly post: PostProcessing
   private readonly background: Background
@@ -1303,6 +1305,20 @@ export class StarScene {
         const nightTarget = lightTarget * node.dim
         node.nightLightsMaterial.opacity += (nightTarget - node.nightLightsMaterial.opacity) * 0.1
       }
+    }
+
+    // 跃迁光条（阶段 5，§5.9-10）：镜头速度 = 本帧位移 / dt（世界单位/秒），
+    // 方向取位移的单位向量。速度与方向每帧算一次传给背景（背景里按阈值决定显隐与线长）
+    {
+      const moved = this.tmpVector.copy(this.camera.position).sub(this.lastCameraPosition)
+      const speed = moved.length() / Math.max(dt, 1e-4)
+      if (speed > 1e-3) {
+        moved.divideScalar(moved.length() || 1)
+        this.background.setWarp(speed, moved.x, moved.y, moved.z)
+      } else {
+        this.background.setWarp(0, 0, 0, 0)
+      }
+      this.lastCameraPosition.copy(this.camera.position)
     }
 
     // 经后期处理渲染（辉光 + 色调映射）；记下上一帧的耗时，frames 只在真正渲染之后才加一
