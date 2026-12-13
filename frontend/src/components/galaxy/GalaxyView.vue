@@ -124,12 +124,16 @@ import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
+import { resolveMigrations, type MigrationCategory, type ResolvedMigration } from './core/migrationPipeline'
+import { type PlanetRankInput } from './core/clusterOrbits'
+import { mergeMigrations } from './core/ranking'
 import { matchTargets, type SearchTarget } from './core/search'
 import { STATUS_DOT } from './core/statusColors'
 import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig, sameView } from './core/cameraRig'
-import { CAMERA, PICKING, SEARCH } from './settings'
+import {
+  MIGRATION, CAMERA, PICKING, SEARCH } from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
 
@@ -415,6 +419,10 @@ const rebuild = () => {
   // 标注图层换上新的清单；聚焦状态也告诉场景——聚焦中不排星团标注（星团名由标牌显示）
   scene.setFocus(uiStore.focusedCategoryId)
   scene.labels?.sync(scene.labelItems())
+
+  // 排名快照刷新（阶段 3）：重建即「按当前排名重新排好」，迁移快照要跟上——
+  // 重建后的第一次热度变化拿这份快照当 before
+  lastRankingInput = buildRankingInput()
 }
 
 // ============ 动画循环 ============
@@ -1292,5 +1300,104 @@ watch(() => uiStore.focusedCategoryId, id => {
   // 要聚焦的星团不在场景里：镜头不动
   if (id !== null && view.clusterId === null) return
   rig.flyTo(view.state)
+})
+
+// ============ 排名迁移（阶段 3，设计 §5.7） ============
+// 热度变化（recordVisit 的乐观更新与接口回写都写 store）→ 去抖 0.5 秒 → 算迁移 →
+// 空闲（无悬停、无按住、无飞行）则立即执行，否则排队、等空闲 0.4 秒后执行（合并取最后）。
+// 打开页面 / 重建不迁移：rebuild 之后刷新快照即可（快照即「上次排名」的输入）。
+
+// 上次排名的输入快照：rebuild 完成后刷新；迁移计算拿它与当前输入比
+let lastRankingInput: { planets: PlanetRankInput[]; categories: MigrationCategory[]; clusterOfPlanet: Map<number, number> } | null = null
+// 排队中的迁移（合并取最后）
+let pendingMigration: ResolvedMigration | null = null
+// 「空闲 0.4 秒」的判定计时器
+let migrationIdleTimer = 0
+// 热度去抖计时器
+let heatDebounceTimer = 0
+
+// 从 store 组装迁移计算的输入（星球输入与归属）
+const buildRankingInput = () => {
+  const planets: PlanetRankInput[] = []
+  const clusterOfPlanet = new Map<number, number>()
+  const categoryIds = new Set(websitesStore.categories.map(category => category.id))
+  for (const site of websitesStore.websites) {
+    if (site.category_id === undefined || !categoryIds.has(site.category_id)) continue
+    planets.push({ id: site.id, heat: site.heat ?? 0, heatAt: parseHeatAt(site.heat_at), sortOrder: site.sort_order ?? 0 })
+    clusterOfPlanet.set(site.id, site.category_id)
+  }
+  const categories: MigrationCategory[] = websitesStore.categories.map(category => ({
+    id: category.id,
+    sortOrder: category.sort_order ?? 0,
+    visible: !websitesStore.isCategoryHidden(category.id)
+  }))
+  return { planets, categories, clusterOfPlanet }
+}
+
+// 空闲判定：无悬停、无按住、无飞行（§5.7：指针正悬停或按在某个目标上、镜头正在飞行时，迁移先排队）
+const isIdleForMigration = (): boolean =>
+  hover === null && activePointers.size === 0 && (rig === null || !rig.isFlying())
+
+// 执行迁移：把解析好的清单交给场景，并刷新快照（迁移后「上次排名」就是这次的 after）
+const runMigrations = (batch: ResolvedMigration, input: ReturnType<typeof buildRankingInput>) => {
+  if (!scene) return
+  scene.planetMigrations(batch.planets)
+  scene.clusterMigrations(batch.clusters)
+  lastRankingInput = input
+}
+
+// 热度变化 → 去抖 → 计算与排队
+watch(
+  () => websitesStore.websites.map(site => `${site.id}:${site.heat ?? 0}`).join('|'),
+  () => {
+    window.clearTimeout(heatDebounceTimer)
+    heatDebounceTimer = window.setTimeout(() => {
+      if (!scene) return
+      const current = buildRankingInput()
+      if (lastRankingInput === null) {
+        // 还没有快照（首次加载）：只记录，不迁移
+        lastRankingInput = current
+        return
+      }
+      const resolved = resolveMigrations({
+        before: lastRankingInput.planets,
+        after: current.planets,
+        categories: current.categories,
+        clusterOfPlanet: current.clusterOfPlanet,
+        now: Date.now()
+      })
+      lastRankingInput = current
+      if (resolved.planets.length === 0 && resolved.clusters.length === 0) return
+      if (isIdleForMigration()) {
+        runMigrations(resolved, current)
+        return
+      }
+      // 忙：排队合并，等空闲
+      // 排队合并：同一次忙窗口里热度可能连变多次，最终名次才有意义——按 id 取最后一条
+      //（mergeMigrations 返回的 clusters 不带 toPosition，这里手动把 toPosition 从两份清单里挑最后）
+      pendingMigration = pendingMigration === null
+        ? resolved
+        : {
+            planets: mergeMigrations(pendingMigration, resolved).planets,
+            clusters: [...pendingMigration.clusters.filter(c => !resolved.clusters.some(n => n.id === c.id)), ...resolved.clusters]
+          }
+      window.clearTimeout(migrationIdleTimer)
+      migrationIdleTimer = window.setTimeout(function check() {
+        if (!scene) return
+        if (isIdleForMigration() && pendingMigration !== null) {
+          const batch = pendingMigration
+          pendingMigration = null
+          runMigrations(batch, buildRankingInput())
+          return
+        }
+        // 还忙：继续等（§5.7 的「空闲 0.4 秒后执行」——每次检查重排 0.4s）
+        migrationIdleTimer = window.setTimeout(check, MIGRATION.idleSeconds * 1000)
+      }, MIGRATION.idleSeconds * 1000)
+    }, 500)
+  }
+)
+onBeforeUnmount(() => {
+  window.clearTimeout(heatDebounceTimer)
+  window.clearTimeout(migrationIdleTimer)
 })
 </script>
