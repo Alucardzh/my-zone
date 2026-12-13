@@ -94,6 +94,14 @@
       <span>回到全景</span>
     </button>
 
+    <!-- HUD 遥测（阶段 5，§5.9-9）：星团数、星球数、本次会话的跃迁次数。只在内存计数。
+      每 0.5 秒节流更新（不逐帧 set），放在图例上方 -->
+    <div
+      class="pointer-events-none absolute bottom-14 right-5 z-10 hidden rounded-full border border-white/10 bg-[#0a0f1c]/70 px-4 py-1.5 text-[11px] tracking-wide text-slate-400 backdrop-blur-md sm:flex"
+    >
+      <span>{{ telemetry }}</span>
+    </div>
+
     <!-- 图例 -->
     <div
       ref="legendRef"
@@ -134,6 +142,7 @@ import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig, sameView, type CameraState } from './core/cameraRig'
 import {
+  TELEMETRY,
   FORM,
   MIGRATION, CAMERA, PICKING, SEARCH } from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
@@ -442,6 +451,10 @@ const animate = (now: number) => {
   // 形态判定与闲置巡航（阶段 4）：先推进状态机（可能改目标方位角），再推进镜头
   updateFlatnessTarget()
   updateCruise()
+  // 跃迁计数（阶段 5）：飞行的上升沿（一次飞行动画计 1 次）
+  const flyingNow = rig.isFlying()
+  if (flyingNow && !wasFlying.value) jumpCount.value++
+  wasFlying.value = flyingNow
   // 镜头：范围 → 视场 → 推进一帧 → 写进相机
   rig.setBounds(scene.bounds())
   rig.setLens((scene.camera.fov * Math.PI) / 180, scene.camera.aspect)
@@ -1173,6 +1186,10 @@ onMounted(() => {
     void document.fonts.ready.then(() => nextTick(measureLabelBlocks))
   }
 
+  // 遥测的节流更新（阶段 5）：500ms 一次；立即先出一份
+  updateTelemetry()
+  telemetryTimer = window.setInterval(updateTelemetry, TELEMETRY.updateIntervalMs)
+
   // 开发钩子：浏览器控制台里用 __starmap.rig / __starmap.scene 查看镜头与场景
   if (import.meta.env.DEV) {
     window.__starmap = { rig, scene: created }
@@ -1180,6 +1197,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.clearInterval(telemetryTimer)
   cancelAnimationFrame(rafId)
   resizeObserver?.disconnect()
   resizeObserver = null
@@ -1332,6 +1350,22 @@ watch(() => uiStore.focusedCategoryId, id => {
   if (id !== null && view.clusterId === null) return
   rig.flyTo(view.state)
 })
+
+// ============ HUD 遥测（阶段 5，§5.9-9） ============
+// 跃迁 = 一次镜头飞行（rig.isFlying() 的上升沿——一处检测覆盖全部 flyTo 调用点）。
+// 只在内存计数，不落库；遥测串每 0.5 秒节流更新（不逐帧 set 触发 Vue 重渲染）
+const wasFlying = ref(false)
+const jumpCount = ref(0)
+const telemetry = ref('')
+let telemetryTimer = 0
+// 更新遥测串（节流调用）
+const updateTelemetry = () => {
+  const clusters = websitesStore.visibleCategories.length
+  const planets = websitesStore.websites.filter(site =>
+    site.category_id !== undefined && websitesStore.visibleCategories.some(c => c.id === site.category_id)
+  ).length
+  telemetry.value = `星团 ${clusters} · 星球 ${planets} · 跃迁 ${jumpCount.value}`
+}
 
 // ============ 形态切换与闲置巡航（阶段 4，设计 §5.13） ============
 // 缩放驱动的形态判定（开关关闭时）：z < 0.5 摊平、z > 0.75 恢复立体，中间缓冲带保持当前目标（滞后）；
