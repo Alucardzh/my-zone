@@ -384,11 +384,26 @@ watch([() => websitesStore.searchQuery, searchMode], () => {
   uiStore.searchActiveRow = 0
 })
 
-/** ↑↓ 移动高亮（循环）；挂在搜索框的 keydown 上 */
+/** ↑↓ 移动高亮（循环）；挂在搜索框的 keydown 上。
+ * 移动后对该行调 requestLocate：设计 §5.8「可以用 ↑↓ 逐个查看各个匹配项，镜头跟着飞」——
+ * 高亮行即当前锁定（星球行换锁定 + 飞行，星团行聚焦），已锁定的行不动（再按 Enter 才打开） */
 const moveActiveRow = (delta: number) => {
   const total = searchResults.value.length
   if (total === 0) return
   uiStore.searchActiveRow = (uiStore.searchActiveRow + delta + total) % total
+  const row = searchResults.value[uiStore.searchActiveRow]
+  if (row && !isRowLocked(row)) locate(row)
+}
+
+/** 这一行是否就是当前锁定的星球（星球行按 id + 星团 id 双字段比） */
+const isRowLocked = (row: SearchResult): boolean => {
+  const locked = uiStore.lockedPlanet
+  return (
+    row.target.kind === 'planet' &&
+    locked !== null &&
+    locked.planetId === row.target.id &&
+    locked.clusterId === row.target.clusterId
+  )
 }
 
 /**
@@ -398,21 +413,14 @@ const moveActiveRow = (delta: number) => {
  * 高亮行已是锁定的星球 → 打开它（与星球单击同一路径，设计 §5.8「再按回车打开」）。
  */
 const locate = (row: SearchResult) => {
-  if (row.target.kind === 'planet') {
-    const locked = uiStore.lockedPlanet
-    const alreadyLocked =
-      locked !== null &&
-      locked.planetId === row.target.id &&
-      locked.clusterId === row.target.clusterId
-    if (alreadyLocked) {
-      // 再按回车打开：优先访 URL + 记录访问
-      const website = websitesStore.websites.find(w => w.id === row.target.id)
-      if (website) {
-        void websitesStore.recordVisit(website.id)
-        window.open(websitesStore.getPreferredUrl(website), '_blank')
-      }
-      return
+  if (isRowLocked(row)) {
+    // 再按回车打开：优先访 URL + 记录访问
+    const website = websitesStore.websites.find(w => w.id === row.target.id)
+    if (website) {
+      void websitesStore.recordVisit(website.id)
+      window.open(websitesStore.getPreferredUrl(website), '_blank')
     }
+    return
   }
   uiStore.requestLocate(row)
 }

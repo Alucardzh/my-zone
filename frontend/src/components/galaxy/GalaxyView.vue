@@ -376,6 +376,12 @@ const rebuild = () => {
   scene.setData(buildSceneData())
   // 重建把筛选状态清了（setData 的口径），这里按缓存重设——不重跑匹配
   applySearchFilter()
+  // 重建也把锁定对清了（同一个口径）：按 store 里仍然持有的锁定重设场景侧。
+  // watch(uiStore.lockedPlanet) 只在 store 引用变化时触发，重建不在其中——不补这一步的话，
+  // 锁定途中改个名字/拖放排序/切换显隐，公转冻结与瞄准框每帧跟随就静默停了，
+  // 瞄准框 DOM 冻结在最后位置（hide 只在解锁监听里调）。恢复显示那条路径随后 store 监听幂等重设，无副作用
+  const locked = uiStore.lockedPlanet
+  scene.setLockedPlanet(locked?.planetId ?? null, locked?.clusterId ?? null)
 
   // 旧对象连同它们的悬停、拖拽状态一起作废
   clearHover()
