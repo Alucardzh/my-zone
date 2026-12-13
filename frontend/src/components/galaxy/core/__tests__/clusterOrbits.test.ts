@@ -19,12 +19,15 @@ import { LAYOUT, ORBIT } from '../../settings'
 const DAY = 86_400_000
 
 describe('rankPlanets', () => {
-  it('按折算后的热度降序，并列时按 sort_order 降序、id 升序', () => {
+  it('按折算后的热度降序，并列时按 id 升序（不看 sort_order）', () => {
     const now = 100 * DAY
     const a: PlanetRankInput = { id: 1, heat: 10, heatAt: now, sortOrder: 1 }
     const b: PlanetRankInput = { id: 2, heat: 40, heatAt: 0, sortOrder: 99 } // 折算后约 4.0（40 × 0.5^(100/30)）
     const c: PlanetRankInput = { id: 3, heat: 10, heatAt: now, sortOrder: 5 }
-    expect(rankPlanets([a, b, c], now).map(p => p.id)).toEqual([3, 1, 2])
+    expect(rankPlanets([a, b, c], now).map(p => p.id)).toEqual([1, 3, 2])
+    // 热度并列：sort_order 大的不再排前，只按 id
+    const d: PlanetRankInput = { id: 4, heat: 10, heatAt: now, sortOrder: 999 }
+    expect(rankPlanets([c, d, a], now).map(p => p.id)).toEqual([1, 3, 4])
   })
   it('返回新数组，不修改入参顺序', () => {
     const now = 0

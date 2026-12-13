@@ -23,9 +23,8 @@ export interface PlanetRankInput {
 
 /**
  * 按折算后的热度给星球排序：热度高的排前面（分内环）。
- * 并列时 sortOrder 降序（后端给的次序优先），再并列 id 升序保证确定性
- * （id 随创建顺序递增，也就是设计文档里说的「再按创建时间」：早创建的在前）。
- * 返回新数组，不修改入参。
+ * 并列时 id 升序保证确定性（用户 2026-12-13 定的：不再看 sort_order——手动排序号
+ * 只在侧边栏列表里生效，星图里的环序只由热度决定）。返回新数组，不修改入参。
  */
 export function rankPlanets(planets: PlanetRankInput[], now: number): PlanetRankInput[] {
   const withDecayed = planets.map(p => ({
@@ -34,7 +33,6 @@ export function rankPlanets(planets: PlanetRankInput[], now: number): PlanetRank
   }))
   withDecayed.sort((x, y) => {
     if (y.decayed !== x.decayed) return y.decayed - x.decayed
-    if (y.planet.sortOrder !== x.planet.sortOrder) return y.planet.sortOrder - x.planet.sortOrder
     return x.planet.id - y.planet.id
   })
   return withDecayed.map(e => e.planet)
