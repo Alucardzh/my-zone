@@ -1,6 +1,8 @@
 // UI 状态管理
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { useWebsitesStore } from './websites'
+import type { SearchResult } from '@/components/galaxy/core/search'
 
 // 快速定位锁定的星球（设计 §5.8）：planetId / clusterId 供场景定位目标，name / host 给瞄准框文字。
 // 由 Header 的回车 / 点击写入；真正的镜头飞行与瞄准框显示由 Task 6 的 store 动作编排
@@ -24,6 +26,35 @@ export const useUIStore = defineStore('ui', () => {
   const lockedPlanet = ref<LockedPlanetEntry | null>(null)
   const setLockedPlanet = (entry: LockedPlanetEntry | null) => {
     lockedPlanet.value = entry
+  }
+
+  /**
+   * 快速定位的统一入口（Header 的回车与点击都走这里）：只改 store 状态，
+   * 场景动作（场景侧锁定、镜头飞行）由 GalaxyView 监听 lockedPlanet / focusedCategoryId 完成——
+   * Header 不碰场景，store 也不碰场景。设计 §5.8。
+   */
+  const requestLocate = (result: SearchResult) => {
+    const target = result.target
+    if (target.kind === 'planet') {
+      // 目标在隐藏星团里：先恢复该星团显示（与侧边栏点分类一致，会记住设置）。
+      // 恢复显示会改 category.visible → structureKey 加了 visible 位后自动触发场景重建，星球节点才有
+      const websitesStore = useWebsitesStore()
+      if (target.hiddenCluster && websitesStore.isCategoryHidden(target.clusterId)) {
+        websitesStore.toggleCategoryVisibility(target.clusterId)
+      }
+      // 锁定星球：GalaxyView 的监听负责场景侧锁定与镜头飞行
+      setLockedPlanet({
+        planetId: target.id,
+        clusterId: target.clusterId,
+        name: target.name,
+        host: hostOfUrl(target.url)
+      })
+    } else {
+      // 星团行 = 聚焦该星团（走 GalaxyView 的 focusedCategoryId 监听，飞聚焦视角）；
+      // 聚焦不锁星球：先清掉锁定（若在场景里它还亮着瞄准框），设计 §5.8「聚焦该星团」
+      setLockedPlanet(null)
+      focusCategory(target.id)
+    }
   }
 
   // 搜索结果列表的高亮行下标（↑↓ 移动，默认 0；Header 维护，Task 6 的编排也会读它）
@@ -65,6 +96,15 @@ export const useUIStore = defineStore('ui', () => {
     addCategoryRequest.value += 1
   }
 
+  /** 网址的主机名；解析失败时退化用整个字符串（与 core/search.ts 的 planetUrlText 同口径） */
+  const hostOfUrl = (url: string): string => {
+    try {
+      return new URL(url).host
+    } catch {
+      return url
+    }
+  }
+
   const initUI = () => {
     const saved = localStorage.getItem('sidebarCollapsed')
     if (saved !== null) {
@@ -82,6 +122,7 @@ export const useUIStore = defineStore('ui', () => {
     requestAddCategory,
     lockedPlanet,
     setLockedPlanet,
+    requestLocate,
     searchActiveRow,
     toggleSidebar,
     showSidebar,

@@ -197,6 +197,7 @@ import { useClickOutside } from '@/composables/useClickOutside'
 import { ConnectionStatus, type Category } from '@/types'
 import { matchTargets, highlightParts, type SearchTarget, type SearchResult } from '@/components/galaxy/core/search'
 import { parseHeatAt } from '@/components/galaxy/core/heat'
+import { STATUS_DOT } from '@/components/galaxy/core/statusColors'
 import { accentForCategory } from '@/components/galaxy/accents'
 import { SEARCH } from '@/components/galaxy/settings'
 
@@ -309,15 +310,7 @@ const searchInputRef = ref<HTMLInputElement>()
 /** 列表高亮行：写经 uiStore.searchActiveRow（Task 6 的编排要读它），读走本地视图 */
 const activeRowIndex = computed(() => Math.min(uiStore.searchActiveRow, Math.max(searchResults.value.length - 1, 0)))
 
-/** 状态圆点的类名：与 GalaxyView 图例的四个状态一致（未检测 = 灰蓝） */
-const STATUS_DOT: Record<ConnectionStatus, string> = {
-  [ConnectionStatus.UNTESTED]: 'bg-slate-400',
-  [ConnectionStatus.CHECKING]: 'bg-amber-400 animate-pulse',
-  [ConnectionStatus.AVAILABLE]: 'bg-emerald-400',
-  [ConnectionStatus.BACKUP_AVAILABLE]: 'bg-emerald-400 ring-2 ring-sky-400',
-  [ConnectionStatus.UNAVAILABLE]: 'bg-slate-600'
-}
-
+/** 状态圆点的类名：取自 core/statusColors.ts 的共用色表（与 GalaxyView 图例同源） */
 const statusDotClass = (websiteId: number): string => {
   const site = websitesStore.websites.find(w => w.id === websiteId)
   return STATUS_DOT[site?.connectionStatus?.urlStatus ?? ConnectionStatus.UNTESTED]
@@ -331,6 +324,7 @@ const hostOf = (url: string): string => {
     return url
   }
 }
+void hostOf // 锁定条目的 host 现由 uiStore.requestLocate 计算；保留本函数供后续复用
 
 /** 搜索目标从 store 全量构造：被隐藏星团的星球也进列表（hiddenCluster 标记），预览沙盒的模拟数据照常工作 */
 const buildSearchTargets = (): { planets: SearchTarget[]; clusters: SearchTarget[] } => {
@@ -397,7 +391,12 @@ const moveActiveRow = (delta: number) => {
   uiStore.searchActiveRow = (uiStore.searchActiveRow + delta + total) % total
 }
 
-/** 定位/打开一行（Enter 与点击共用）：Task 6 接入 store 动作 uiStore.requestLocate，本阶段先打日志桩 */
+/**
+ * 定位一行（Enter 与点击共用）：统一交给 uiStore.requestLocate——
+ * 它只改 store 状态（锁定星球 / 聚焦星团 / 隐藏星团恢复显示），
+ * 场景动作（镜头飞行、瞄准框）由 GalaxyView 的 store 监听完成，Header 不碰场景。
+ * 高亮行已是锁定的星球 → 打开它（与星球单击同一路径，设计 §5.8「再按回车打开」）。
+ */
 const locate = (row: SearchResult) => {
   if (row.target.kind === 'planet') {
     const locked = uiStore.lockedPlanet
@@ -406,7 +405,7 @@ const locate = (row: SearchResult) => {
       locked.planetId === row.target.id &&
       locked.clusterId === row.target.clusterId
     if (alreadyLocked) {
-      // 再按回车打开：与星球单击同一路径（优先访 URL + 记录访问）
+      // 再按回车打开：优先访 URL + 记录访问
       const website = websitesStore.websites.find(w => w.id === row.target.id)
       if (website) {
         void websitesStore.recordVisit(website.id)
@@ -414,21 +413,17 @@ const locate = (row: SearchResult) => {
       }
       return
     }
-    uiStore.setLockedPlanet({
-      planetId: row.target.id,
-      clusterId: row.target.clusterId,
-      name: row.target.name,
-      host: hostOf(row.target.url)
-    })
-    console.log('[阶段2桩] locate', row.target.id, row.target.name)
-  } else {
-    console.log('[阶段2桩] focus cluster', row.target.id)
   }
+  uiStore.requestLocate(row)
 }
 
-/** 结果行点击 = 同 Enter */
+/**
+ * 结果行点击 = 同 Enter。点击后焦点落在行按钮上，↑↓ 与继续输入就到不了输入框
+ * （Task 5 审查 Minor ③）：动作做完把焦点还给输入框
+ */
 const activateRow = (row: SearchResult) => {
   locate(row)
+  searchInputRef.value?.focus()
 }
 
 /** 搜索框的键盘：↑↓ 移动高亮、Enter 定位/打开、Esc 清除。百度 / SearXNG 模式不拦 Enter（外部行为与现状一致） */
@@ -443,7 +438,8 @@ const onSearchKeydown = (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Enter') {
-    const row = searchResults.value[activeRowIndex.value]
+    // store 里的高亮行下标未经钳制（钳制只在 activeRowIndex 的读侧）：自防越界（Task 5 审查 Minor ⑤）
+    const row = searchResults.value[Math.min(uiStore.searchActiveRow, searchResults.value.length - 1)]
     if (row) locate(row)
     return
   }

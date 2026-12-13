@@ -124,10 +124,12 @@ import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { accentForCategory } from './accents'
 import { parseHeatAt } from './core/heat'
+import { matchTargets, type SearchTarget } from './core/search'
+import { STATUS_DOT } from './core/statusColors'
 import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig, sameView } from './core/cameraRig'
-import { CAMERA, PICKING } from './settings'
+import { CAMERA, PICKING, SEARCH } from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
 
@@ -167,13 +169,7 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
   [ConnectionStatus.UNAVAILABLE]: '不可连接'
 }
 
-const STATUS_DOT: Record<ConnectionStatus, string> = {
-  [ConnectionStatus.UNTESTED]: 'bg-slate-400',
-  [ConnectionStatus.CHECKING]: 'bg-amber-400 animate-pulse',
-  [ConnectionStatus.AVAILABLE]: 'bg-emerald-400',
-  [ConnectionStatus.BACKUP_AVAILABLE]: 'bg-emerald-400 ring-2 ring-sky-400',
-  [ConnectionStatus.UNAVAILABLE]: 'bg-slate-600'
-}
+// 状态圆点的色表取自 core/statusColors.ts 的共用常量（与 Header 的结果列表同源，Task 5 审查 Minor ①）
 
 // ============ 场景数据 ============
 // 场景自己不读 store：这里把 store 里的分类与网站组装成 SceneData。没有对应分类的网站不进场景。
@@ -209,15 +205,89 @@ const buildSceneData = (): SceneData => {
   }
 }
 
-// 搜索淡化：有搜索词时只有名字里带着它的星球保持亮度
-const searchKeepIds = (): ReadonlySet<number> | null => {
+// ============ 搜索筛选（设计 §5.8「输入时」） ============
+// 筛选状态的唯一数据源：查询词变化（去抖后）用 matchTargets 重算一次，keep 集缓存在这里；
+// rebuild 沿用缓存（结构变化不重跑匹配），幽灵集每次应用时按当前显隐重算——恢复显示这类
+// 不改变匹配结果的状态变化也要立刻得到正确的幽灵集。matchTargets 不在每帧 / 每次重建跑。
+let searchFilter: { planets: Set<number>; clusters: Set<number> } | null = null
+
+/** 把 store 的分类与网站转成搜索目标：隐藏星团的星球照常进列表（hiddenCluster 标记，设计 §5.8） */
+const buildSearchTargets = (): { planets: SearchTarget[]; clusters: SearchTarget[] } => {
+  const planets: SearchTarget[] = []
+  const clusters: SearchTarget[] = []
+  for (const category of websitesStore.categories) {
+    clusters.push({
+      kind: 'cluster',
+      id: category.id,
+      name: category.name,
+      planetCount: 0,
+      heat: 0,
+      hiddenCluster: websitesStore.isCategoryHidden(category.id)
+    })
+  }
+  for (const site of websitesStore.websites) {
+    const categoryId = site.category_id
+    if (categoryId === undefined) continue
+    const category = websitesStore.categories.find(item => item.id === categoryId)
+    if (!category) continue
+    const cluster = clusters.find(item => item.id === categoryId)
+    if (cluster && cluster.kind === 'cluster') cluster.planetCount += 1
+    planets.push({
+      kind: 'planet',
+      id: site.id,
+      name: site.name,
+      url: site.url,
+      clusterId: categoryId,
+      clusterName: category.name,
+      heat: site.heat ?? 0,
+      heatAt: parseHeatAt(site.heat_at),
+      hiddenCluster: websitesStore.isCategoryHidden(categoryId)
+    })
+  }
+  return { planets, clusters }
+}
+
+/** 按当前查询词重算 keep 集：命中星球 id（planets）与命中星团 id + 命中星球所在星团 id（clusters） */
+const recomputeSearchFilter = () => {
   const query = websitesStore.searchQuery.trim().toLowerCase()
-  if (!query) return null
-  return new Set(
-    websitesStore.websites
-      .filter(site => site.name.toLowerCase().includes(query))
-      .map(site => site.id)
-  )
+  if (!query) {
+    searchFilter = null
+    return
+  }
+  const { planets, clusters } = buildSearchTargets()
+  const rows = matchTargets(query, planets, clusters, Date.now())
+  const planetIds = new Set<number>()
+  const clusterIds = new Set<number>()
+  for (const row of rows) {
+    if (row.target.kind === 'planet') {
+      planetIds.add(row.target.id)
+      clusterIds.add(row.target.clusterId)
+    } else {
+      clusterIds.add(row.target.id)
+    }
+  }
+  searchFilter = { planets: planetIds, clusters: clusterIds }
+}
+
+// 幽灵集的复用容器：applySearchFilter 每次重算内容（重建 / 去抖后才会调，不在每帧路径里）
+const ghostClusterIds = new Set<number>()
+
+/** 把筛选集应用到场景：星球淡化 + 幽灵星团 + 搜索高亮三样同源。空查询 → 原样（恢复幽灵与标注） */
+const applySearchFilter = () => {
+  if (!scene) return
+  if (searchFilter === null) {
+    scene.setDimmed(null)
+    scene.setSearchHighlight(null)
+    return
+  }
+  // 幽灵集 = 显示着的星团 − keep 星团：隐藏的星团不占画面，不进幽灵集
+  ghostClusterIds.clear()
+  for (const category of websitesStore.categories) {
+    if (websitesStore.isCategoryHidden(category.id)) continue
+    if (!searchFilter.clusters.has(category.id)) ghostClusterIds.add(category.id)
+  }
+  scene.setDimmed(searchFilter.planets, ghostClusterIds)
+  scene.setSearchHighlight(searchFilter.planets)
 }
 
 const findWebsite = (id: number): Website | undefined =>
@@ -304,7 +374,8 @@ const rebuild = () => {
   const focusBefore = scene.focusView(uiStore.focusedCategoryId)
 
   scene.setData(buildSceneData())
-  scene.setDimmed(searchKeepIds())
+  // 重建把筛选状态清了（setData 的口径），这里按缓存重设——不重跑匹配
+  applySearchFilter()
 
   // 旧对象连同它们的悬停、拖拽状态一起作废
   clearHover()
@@ -1105,10 +1176,12 @@ onBeforeUnmount(() => {
 })
 
 // ============ store 监听 ============
-// 网站那一段带着网站名：改名也要触发重建，场景里存的才是新名字——标注上显示的就是它
+// 网站那一段带着网站名：改名也要触发重建，场景里存的才是新名字。
+// 分类段带 visible 位：侧边栏或快速定位恢复显示时立刻触发一次重建——
+// 场景的组是 setData 按 visible 建的（隐藏的占位不可见），不重建的话恢复显示后组仍不可见
 const structureKey = computed(() => {
-  const categories = websitesStore.visibleCategories
-    .map(category => `${category.id}:${category.name}:${category.icon ?? ''}`)
+  const categories = websitesStore.categories
+    .map(category => `${category.id}:${category.name}:${category.icon ?? ''}:${websitesStore.isCategoryHidden(category.id) ? 0 : 1}`)
     .join('|')
   const sites = websitesStore.websites
     .map(site => `${site.id}:${site.name}:${site.category_id ?? ''}:${site.url}:${site.back_url ?? ''}:${site.icon ?? ''}:${site.sort_order ?? 0}`)
@@ -1152,10 +1225,60 @@ watch(
   },
   { flush: 'post' }
 )
-watch(() => websitesStore.searchQuery, () => scene?.setDimmed(searchKeepIds()))
+// 搜索词变化：去抖（SEARCH.debounceMs，120ms 内连续输入只在停顿后重算）后重算筛选集并应用到场景。
+// 只在停顿后跑 matchTargets；rebuild 不重算（见 applySearchFilter）。
+// 查询词被清空（Esc、手动删空）时同时解除锁定——设计 §5.8 清除段：「Esc 或清空输入框 →
+// 瞄准框淡出、恢复原状」。带词输入则保留锁定与筛选（§5.8：可以用 ↑↓ 逐个查看）
+let searchDebounceTimer = 0
+watch(
+  () => websitesStore.searchQuery,
+  query => {
+    window.clearTimeout(searchDebounceTimer)
+    if (query.trim() === '') {
+      // 清除不需要等去抖：立刻恢复原状（列表由 Header 关、镜头停在原地）
+      searchFilter = null
+      applySearchFilter()
+      uiStore.setLockedPlanet(null)
+      return
+    }
+    searchDebounceTimer = window.setTimeout(() => {
+      recomputeSearchFilter()
+      applySearchFilter()
+    }, SEARCH.debounceMs)
+  }
+)
+onBeforeUnmount(() => window.clearTimeout(searchDebounceTimer))
 watch(() => uiStore.isEditMode, on => scene?.setEditMode(on))
+// 快速定位的锁定变化（uiStore.requestLocate 写入）：场景侧记下锁定对；建立锁定时等重建 settle 后
+// 飞到定位视角，解除时收掉瞄准框。镜头不在监听里飞——锁定也可能伴随隐藏星团恢复显示触发的重建，
+// 飞行必须等星球节点存在（重建完成后），见 nextTick 的说明
+watch(() => uiStore.lockedPlanet, entry => {
+  if (!scene) return
+  scene.setLockedPlanet(entry?.planetId ?? null, entry?.clusterId ?? null)
+  if (entry) {
+    // 锁定对悬空（星球此刻不在场景里——setLockedPlanet 的安全网已整对置 null）时不飞：
+    // 正常路径下隐藏星团恢复显示触发的重建由 structureKey 监听同步执行（watch 按注册顺序跑，
+    // structureKey 的监听先注册先跑，rebuild 同步完成），到这里星球节点已就位
+    if (scene.lockedPlanetTarget() === null) return
+    // nextTick 等这轮响应式更新落定后飞：星球节点存在，focusPlanetView 取到的世界坐标
+    // 与 setLockedPlanet 校验的是同一份场景；重建（若发生）也已同步完成
+    void nextTick(() => {
+      if (!scene || !rig || uiStore.lockedPlanet === null) return
+      // 瞄准框：show 在这里调（场景侧只管每帧跟随，show / hide 归编排，见 StarScene.updateReticle）
+      const locked = uiStore.lockedPlanet
+      scene.reticle?.show(locked.name, locked.host)
+      rig.flyTo(scene.focusPlanetView(locked.planetId))
+    })
+  } else {
+    scene.reticle?.hide()
+  }
+})
 watch(() => uiStore.focusedCategoryId, id => {
-  // 聚焦状态先告诉场景（聚焦中不排星团标注），再看镜头动不动
+  // 聚焦状态先告诉场景（聚焦中不排星团标注），再看镜头动不动。
+  // 聚焦星团时清掉锁定（设计 §5.8：星团行 = 聚焦该星团，聚焦不锁星球）。清锁定在这里做、
+  // 不只在 requestLocate 的星团行分支做：侧边栏点分类（Sidebar.handleFocus 直接 focusCategory）
+  // 是第二条进入聚焦的路，两条路都要清——监听覆盖所有入口
+  if (id !== null && uiStore.lockedPlanet !== null) uiStore.setLockedPlanet(null)
   if (!scene) return
   scene.setFocus(id)
   if (!rig) return
