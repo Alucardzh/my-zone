@@ -41,6 +41,7 @@ export type SearchResult = {
 
 // 匹配档位从高到低：名字开头 > 名字包含 > 网址包含 > 星团名。
 // 只用于排序分组，不参与任何数值计算——同组内一律按折算热度比。
+// 新增 matchKind 档位时必须同步这张表：排序靠 indexOf，漏了的话新档返回 −1、会静默排到最前。
 const MATCH_KIND_ORDER: SearchResult['matchKind'][] = ['namePrefix', 'nameIncludes', 'urlIncludes', 'cluster']
 
 /**
