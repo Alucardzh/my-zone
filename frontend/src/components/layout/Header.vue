@@ -72,7 +72,7 @@
             ></span>
             <span v-else :class="['size-2 flex-shrink-0 rounded-full', statusDotClass(row.target.id)]"></span>
             <span class="min-w-0 flex-1 truncate">
-              <template v-for="(part, partIndex) in highlightParts(row.label, searchQuery)" :key="partIndex">
+              <template v-for="(part, partIndex) in highlightParts(row.label, searchQuery.trim())" :key="partIndex">
                 <mark v-if="part.hit" class="bg-transparent font-semibold text-primary-400">{{ part.text }}</mark>
                 <template v-else>{{ part.text }}</template>
               </template>
