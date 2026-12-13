@@ -4,7 +4,7 @@
 // 显隐动画（入场收拢、淡出）由 CSS transition 做：show / hide 只改 style，
 // 每帧的 retarget 只写样式值、不建节点、不读布局（强制 reflow 只在 show 这条低频路径里）。
 
-import { RETICLE } from '../settings'
+import { PICKING, RETICLE } from '../settings'
 
 export interface Reticle {
   /** 出现：摆上文字（星球名 + 主机名），并重放入场收拢动画（从分布半径 × 2.2 收到分布半径） */
@@ -146,8 +146,8 @@ export function createReticle(container: HTMLElement): Reticle {
 
     retarget(x: number, y: number, radiusPx: number): void {
       if (disposed) return
-      // 分布半径与星球可点半径同一公式：保证括号框住可点范围
-      spreadRadius = Math.max(radiusPx * 1.25 + 4, RETICLE.sizePx / 2)
+      // 分布半径与星球可点半径同一公式（PICKING.planetScale / planetPadPx）：保证括号框住可点范围
+      spreadRadius = Math.max(radiusPx * PICKING.planetScale + PICKING.planetPadPx, RETICLE.sizePx / 2)
 
       // 藏着或入场收拢中都不写位置：位置留到收拢结束后的下一次 retarget 一次性落位
       if (!visible || entering) return
@@ -240,12 +240,14 @@ export function createReticle(container: HTMLElement): Reticle {
       corner.style.transition = transition
     }
     textBlock.style.transition = transition
-    // 收拢起点只到半径量级（to × ENTER_START_SCALE 的符号由象限定，见 ±inner）
+    // 收拢起点只到半径量级：括号中心退到 inner（框线所在处），文字块与 retarget 的落点同一约定
+    //（贴在括号外右上：横着偏出分布半径 to、竖着抬到上缘）——两者不一致的话，
+    // 收拢结束后的第一次 retarget 会把文字斜向弹开十几像素
     corners.tl.style.transform = `translate3d(${-inner}px, ${-inner}px, 0)`
     corners.tr.style.transform = `translate3d(${inner}px, ${-inner}px, 0)`
     corners.bl.style.transform = `translate3d(${-inner}px, ${inner}px, 0)`
     corners.br.style.transform = `translate3d(${inner}px, ${inner}px, 0)`
-    textBlock.style.transform = `translate3d(${inner}px, ${-inner}px, 0)`
+    textBlock.style.transform = `translate3d(${to}px, ${-to}px, 0)`
   }
 
   /** 撤掉括号与文字上的过渡：之后的位置写入都是直接落位 */
