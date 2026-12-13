@@ -43,6 +43,43 @@ export const createDotTexture = (): THREE.Texture => {
   return texture
 }
 
+/**
+ * 夜面城市灯光贴图（阶段 5，§5.9-8）：一张球面展开的 equirectangular 点阵——
+ * 细碎亮点聚成几个「城市群」（簇状随机点），亮度不一。作为独立图层套在星球上
+ * （夜半球朝向背离主星的一侧），加色混合只点亮暗处。
+ */
+export const createNightLightsTexture = (): THREE.Texture => {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, 256, 128)
+  // 城市 = 一个簇心 + 周围 20–60 个点；共 6 个簇，分布在纬度中带（避开两极的拉伸）
+  // 只画右半（u ∈ [128, 256]）：球面 uv 上右半对应 x > 0 的半球——
+  // StarScene 每帧把灯点层转到「背离主星」的方向，右半球正好朝外
+  const clusters = 6
+  for (let c = 0; c < clusters; c++) {
+    const cx = 128 + Math.random() * 120 // 簇心只在右半
+    const cy = 24 + Math.random() * 80 // 纬度中带
+    const points = 20 + Math.floor(Math.random() * 40)
+    for (let i = 0; i < points; i++) {
+      // 高斯式散布：簇心附近密、外围疏
+      const angle = Math.random() * Math.PI * 2
+      const dist = Math.pow(Math.random(), 1.6) * 16
+      const x = cx + Math.cos(angle) * dist
+      const y = cy + Math.sin(angle) * dist * 0.6
+      if (x < 128) continue // 越过中线的点丢弃，保持左半透明
+      const brightness = 0.4 + Math.random() * 0.6
+      const size = Math.random() < 0.12 ? 1.6 : 1
+      ctx.fillStyle = `rgba(255, 214, 150, ${brightness.toFixed(2)})` // 暖黄的城市光
+      ctx.fillRect(x % 256, y % 128, size, size)
+    }
+  }
+  const texture = new THREE.CanvasTexture(canvas)
+  texture.colorSpace = THREE.SRGBColorSpace
+  return texture
+}
+
 export const createPlanetTexture = (): THREE.Texture => {
   const canvas = document.createElement('canvas')
   canvas.width = 256

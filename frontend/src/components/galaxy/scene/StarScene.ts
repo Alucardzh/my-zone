@@ -4,6 +4,7 @@
 import * as THREE from 'three'
 import { ConnectionStatus } from '@/types'
 import {
+  NIGHTLIGHTS,
   CAMERA,
   COMET,
   DILATION,
@@ -55,16 +56,16 @@ import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
 import { createReticle, type Reticle } from './Reticle'
 import { createReticlePulse, type ReticlePulse } from './ReticlePulse'
 import { createAtmosphereMaterial } from './atmosphere'
+import {
+  createCharSprite,
+  createNightLightsTexture,
+  createPlanetTexture,
+  createHaloTexture,
+  type Disposable
+} from './assets'
 import { createBackground, type Background } from './background'
 import { createPostProcessing, type PostProcessing } from './effects'
 import { RouteParticles, type RouteParticleRoute } from './routeParticles'
-import {
-  createCharSprite,
-  createHaloTexture,
-  createPlanetTexture,
-  type Disposable
-} from './assets'
-
 export interface SceneCategory {
   id: number
   name: string
@@ -205,6 +206,10 @@ interface PlanetNode {
     toRadius: number
     elapsed: number
   } | null
+  // 夜面城市灯光（阶段 5，§5.9-8）：贴着星球的一层灯点贴图 Mesh（共享几何体与贴图），
+  // 每帧按「星球 → 主星」方向把灯点半球转到背离主星的一侧；不透明度按连接状态与搜索淡化
+  nightLights: THREE.Group
+  nightLightsMaterial: THREE.MeshBasicMaterial
   // 彗尾（阶段 5，§5.9-6）：星球身后的渐隐光尾。points 的几何体在 createPlanet 建好
   // （tailPoints 个顶点，复用 Float32Array 每帧重写位置与颜色）；材质 additive、不吃雾
   tail: {
@@ -330,7 +335,8 @@ export class StarScene {
     coreGeometry: new THREE.SphereGeometry(1, 32, 24),
     ringGeometry: new THREE.TorusGeometry(LAYOUT.planetRadius * 1.45, 0.03, 8, 64),
     haloTexture: null as THREE.Texture | null,
-    planetTexture: null as THREE.Texture | null
+    planetTexture: null as THREE.Texture | null,
+    nightLightsTexture: null as THREE.Texture | null
   }
 
   private readonly loader = new THREE.TextureLoader()
@@ -418,6 +424,7 @@ export class StarScene {
 
     this.shared.haloTexture = createHaloTexture()
     this.shared.planetTexture = createPlanetTexture()
+    this.shared.nightLightsTexture = createNightLightsTexture()
 
     // 背景与航线微粒直接挂在场景上（不随数据重建）：背景见 background.ts，微粒见 routeParticles.ts
     this.background = createBackground(this.world)
@@ -1272,6 +1279,30 @@ export class StarScene {
       // 图标随接近度变淡（远处隐约可见），搜索淡化照旧叠加在它上面
       ;(node.iconSprite.material as THREE.SpriteMaterial).opacity =
         iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
+
+      // 夜面城市灯光（阶段 5，§5.9-8）：灯点半球转到「背离主星」的一侧——
+      // 主星在原点，背离方向 = 星球世界位置的单位向量；把它换算进星团组的局部坐标系
+      //（星球组的父级是星团组，星团组带旋转），方向要乘星团组旋转的逆。
+      // 亮度按连接状态：可连接 = 基准 + 微闪烁；不可连接 = 死星（0）；未检测 / 检测中 = 弱光。
+      // 搜索淡化 dim 叠乘。**只在可连接 / 待定状态可见**——死星没有光
+      {
+        node.group.getWorldPosition(this.tmpVector)
+        const away = this.tmpVector2.copy(this.tmpVector).normalize()
+        // 世界方向 → 星团组局部：乘组旋转的逆
+        away.applyQuaternion(cluster.inverseQuaternion)
+        node.nightLights.quaternion.setFromUnitVectors(this.localUp, away)
+        let lightTarget: number
+        if (node.status === ConnectionStatus.AVAILABLE || node.status === ConnectionStatus.BACKUP_AVAILABLE) {
+          lightTarget = NIGHTLIGHTS.opacity * (1 + Math.sin(time * NIGHTLIGHTS.twinkleSpeed + node.phase) * 0.15)
+        } else if (node.status === ConnectionStatus.UNAVAILABLE) {
+          lightTarget = NIGHTLIGHTS.unlitOpacity
+        } else {
+          // UNTESTED / CHECKING：待定状态弱光
+          lightTarget = NIGHTLIGHTS.pendingOpacity
+        }
+        const nightTarget = lightTarget * node.dim
+        node.nightLightsMaterial.opacity += (nightTarget - node.nightLightsMaterial.opacity) * 0.1
+      }
     }
 
     // 经后期处理渲染（辉光 + 色调映射）；记下上一帧的耗时，frames 只在真正渲染之后才加一
@@ -1726,6 +1757,27 @@ export class StarScene {
     scanRing.visible = false
     group.add(scanRing)
 
+    // 夜面城市灯光（阶段 5，§5.9-8）：灯点贴图套在星球表面（半径 × 1.002，避免 z-fighting），
+    // 外面再套一层「朝向组」——每帧把朝向组转到「背离主星」的方向，灯点贴图的半球
+    // （贴图的右半 = 点亮的夜面）就始终背对主星。灯光明暗按连接状态（不连接的是死星）
+    const nightLightsGroup = new THREE.Group()
+    group.add(nightLightsGroup)
+    const nightLightsMaterial = new THREE.MeshBasicMaterial({
+      map: this.shared.nightLightsTexture,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    })
+    this.disposables.push(nightLightsMaterial)
+    const nightLights = new THREE.Mesh(this.shared.planetGeometry, nightLightsMaterial)
+    nightLights.scale.setScalar(NIGHTLIGHTS.scale)
+    // 贴图默认整球覆盖；把它沿 x 平移半个半径，让灯点只出现在 x>0 的半球（贴图右半被拉到正面）
+    // ——更直接的做法是贴图本身左半透明（createNightLightsTexture 只画右半），
+    // 这里保持整球贴图、靠材质 alphaTest？不行。用贴图的 uv 偏移做不到半球裁切，
+    // 所以贴图生成时左半就是透明的（见 assets.ts），Mesh 直接套上即可
+    nightLightsGroup.add(nightLights)
+
     // 彗尾（阶段 5，§5.9-6）：tailPoints 个点沿轨道切向的反方向排成一条渐隐带。
     // 位置每帧重写（星球在动）；颜色是一次性的头部色 × 沿点序衰减——头部色跟状态色走，每帧也重写
     const tailCount = COMET.tailPoints
@@ -1797,6 +1849,8 @@ export class StarScene {
       // 迁移不在重建路径上：迁移是「节点不动、槽位参数插值」的操作（planetMigrations），
       // 重建意味着 rank 已经变了、节点按新 rank 全部重建，没有迁移可言
       migration: null,
+      nightLights: nightLightsGroup,
+      nightLightsMaterial,
       tail: {
         points: tailPoints,
         positionAttribute: tailPositionAttribute,
