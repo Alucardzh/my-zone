@@ -143,11 +143,13 @@ export interface StarMapDebug {
 const statusVisual = (status: ConnectionStatus): PlanetStatusVisual => PLANET_STATUS[status]
 
 /**
- * 星团幽灵化的亮度缩放（0–1，1 = 原样）：ghost 星团按 (1 − ghostLevel × (1 − GHOST.planetOpacity)) 缩放，
- * 非 ghost 星团恒为 1。cluster 缺省（微粒所属的星团不在场景里，类型上的可能）时按原样算。
+ * 星团幽灵化的亮度缩放（0–1，1 = 原样）：按 (1 − ghostLevel × (1 − GHOST.planetOpacity)) 缩放。
+ * ghostLevel 是平滑逼近的过渡态（0 = 原样、1 = 完全幽灵），所以双向都是渐变——ghost 翻回 false
+ * 时 ghostLevel 从 1 平滑降回 0，缩放跟着渐亮，不硬切。cluster 缺省（微粒所属的星团不在场景里，
+ * 类型上的可能）时按原样算。
  */
-function clusterGhostScale(cluster: { ghost: boolean; ghostLevel: number } | undefined): number {
-  if (!cluster || !cluster.ghost) return 1
+function clusterGhostScale(cluster: { ghostLevel: number } | undefined): number {
+  if (!cluster) return 1
   return 1 - cluster.ghostLevel * (1 - GHOST.planetOpacity)
 }
 
