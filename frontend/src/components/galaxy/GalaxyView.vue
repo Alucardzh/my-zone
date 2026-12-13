@@ -425,6 +425,10 @@ const rebuild = () => {
   // 排名快照刷新（阶段 3）：重建即「按当前排名重新排好」，迁移快照要跟上——
   // 重建后的第一次热度变化拿这份快照当 before
   lastRankingInput = buildRankingInput()
+
+  // 摊平目标重设（阶段 4）：重建把每个星团的 currentFlatness 归 0（节点字面量），
+  // 此刻的形态目标是平面的话，不重设就停在了立体——按 flatnessTarget 补一次（目标没变时 no-op）
+  scene.setFlatnessTarget(flatnessTarget)
 }
 
 // ============ 动画循环 ============
