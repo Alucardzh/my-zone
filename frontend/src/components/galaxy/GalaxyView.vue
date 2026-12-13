@@ -1122,6 +1122,7 @@ onMounted(() => {
     // 瞄准框图层：挂同一个宿主上，z-index 在标注图层之上（Reticle.ts 里自己写高）。
     // 本任务先不接锁定数据——没有 show 调用，瞄准框不出现；Task 4/6 接锁定与清除
     created.attachReticle(labelHost)
+    created.attachReticlePulse(labelHost)
   }
   rebuild()
   sceneReady.value = true
@@ -1263,8 +1264,13 @@ watch(
 let searchDebounceTimer = 0
 watch(
   () => websitesStore.searchQuery,
-  query => {
+  (query, oldQuery) => {
     window.clearTimeout(searchDebounceTimer)
+    // 搜索开始（空 → 有词的瞬间）：在搜索框下方荡一次雷达波（阶段 5，§5.9-7）
+    if (oldQuery.trim() === '' && query.trim() !== '' && scene) {
+      const rect = canvasRef.value?.getBoundingClientRect()
+      if (rect) scene.pulseAt(rect.width / 2, 56, '#63b774')
+    }
     if (query.trim() === '') {
       // 清除不需要等去抖：立刻恢复原状（列表由 Header 关、镜头停在原地）
       searchFilter = null
@@ -1298,6 +1304,14 @@ watch(() => uiStore.lockedPlanet, entry => {
       // 瞄准框：show 在这里调（场景侧只管每帧跟随，show / hide 归编排，见 StarScene.updateReticle）
       const locked = uiStore.lockedPlanet
       scene.reticle?.show(locked.name, locked.host)
+      // 搜索脉冲（阶段 5）：定位时在星球当前的屏幕位置荡一次（星球主色）
+      const planet = scene.screenPoints().planets.find(p => p.clusterId === locked.clusterId)
+      const target = planet ?? null
+      const rect = canvasRef.value?.getBoundingClientRect()
+      const point = target
+        ? { x: target.x, y: target.y }
+        : { x: (rect?.width ?? 0) / 2, y: (rect?.height ?? 0) / 2 }
+      scene.pulseAt(point.x, point.y, undefined)
       rig.flyTo(scene.focusPlanetView(locked.planetId))
     })
   } else {

@@ -53,6 +53,7 @@ import {
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
 import { createReticle, type Reticle } from './Reticle'
+import { createReticlePulse, type ReticlePulse } from './ReticlePulse'
 import { createAtmosphereMaterial } from './atmosphere'
 import { createBackground, type Background } from './background'
 import { createPostProcessing, type PostProcessing } from './effects'
@@ -311,6 +312,8 @@ export class StarScene {
   // DOM 瞄准框图层：attachReticle 之后才有值；不属于场景数据——setData / clearObjects 不动它，
   // 显隐与跟随由锁定状态驱动（Task 4 接锁定数据后生效）
   private reticleLayer: Reticle | null = null
+  // 搜索脉冲图层（阶段 5）：同上，不属于场景数据；pulseAt 由 GalaxyView 在搜索开始 / 定位时调用
+  private pulseLayer: ReticlePulse | null = null
   private focusedCategoryId: number | null = null
 
   private readonly renderer: THREE.WebGLRenderer
@@ -762,6 +765,18 @@ export class StarScene {
     this.reticleLayer?.dispose()
     this.reticleLayer = createReticle(container)
     return this.reticleLayer
+  }
+
+  /** 搜索脉冲图层（阶段 5）：挂载与摘除同瞄准框 */
+  attachReticlePulse(container: HTMLElement): ReticlePulse {
+    this.pulseLayer?.dispose()
+    this.pulseLayer = createReticlePulse(container)
+    return this.pulseLayer
+  }
+
+  /** 搜索脉冲的触发入口（GalaxyView 在搜索开始 / 定位时调）：坐标是画布 CSS 像素 */
+  pulseAt(x: number, y: number, color?: string): void {
+    this.pulseLayer?.pulseAt(x, y, color)
   }
 
   /** DOM 瞄准框图层：attachReticle 之后才有值；没挂时锁定跟随也不画 */
@@ -1541,6 +1556,7 @@ export class StarScene {
     this.labelLayer?.dispose()
     this.labelLayer = null
     this.reticleLayer?.dispose()
+    this.pulseLayer?.dispose()
     this.reticleLayer = null
     this.disposed = true
   }
