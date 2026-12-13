@@ -317,15 +317,6 @@ const statusDotClass = (websiteId: number): string => {
 }
 
 /** 主机名（给锁定条目用）；解析失败时退化用整个字符串，与 core/search.ts 的 planetUrlText 同口径 */
-const hostOf = (url: string): string => {
-  try {
-    return new URL(url).host
-  } catch {
-    return url
-  }
-}
-void hostOf // 锁定条目的 host 现由 uiStore.requestLocate 计算；保留本函数供后续复用
-
 /** 搜索目标从 store 全量构造：被隐藏星团的星球也进列表（hiddenCluster 标记），预览沙盒的模拟数据照常工作 */
 const buildSearchTargets = (): { planets: SearchTarget[]; clusters: SearchTarget[] } => {
   const planets: SearchTarget[] = []

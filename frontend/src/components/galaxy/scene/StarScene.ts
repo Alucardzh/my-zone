@@ -1039,6 +1039,10 @@ export class StarScene {
         const pos = cluster.group.position
         pos.lerpVectors(m.fromPosition, m.toPosition, k)
         cluster.center.copy(pos)
+        // solidPosition 同步（摊平块拿它当「立体口径」的插值起点）：注释说它是
+        // 「迁移完成后的世界坐标」，迁移进行中也要跟着走，否则迁移 + 摊平同时发生时
+        // 摊平的插值起点是旧位置
+        cluster.solidPosition.copy(pos)
         if (pos.lengthSq() > 1e-12) {
           const dir = this.tmpVector.copy(pos).normalize()
           cluster.axis.copy(dir)
@@ -1142,6 +1146,16 @@ export class StarScene {
         (this.hover?.kind === 'planet' && this.hover.id === node.id) || node.id === this.lockedPlanetId
       node.hoverScale = smoothToward(node.hoverScale, locked ? 0 : 1, dt, DILATION.hoverLockSeconds)
 
+      // 迁移中的轨道半径与浮动量：轨道运动块与彗尾都要用（提出来一次计算）
+      const migrationRadius = node.migration
+        ? (() => {
+            const m = node.migration!
+            const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
+            const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+            return m.fromRadius + (m.toRadius - m.fromRadius) * k
+          })()
+        : null
+
       // 轨道运动（拖拽中的星球暂停）：角度跟着星团的时间流速与悬停锁定推进，半径跟着展开程度缩放
       if (!node.dragging) {
         // 排名迁移（阶段 3）：基础角与角速度按 easeInOutCubic 从旧槽位插到新槽位，
@@ -1171,14 +1185,7 @@ export class StarScene {
         node.bobTime += dt * cluster.timeScale * node.hoverScale
         const bob = visual.bob * Math.sin(node.bobTime * ORBIT.bobFrequency + node.phase)
         // 迁移中半径按同一进度插值（from/to 已含星团 spread）；不在迁移中按当前环算
-        const radius = node.migration
-          ? (() => {
-              const m = node.migration!
-              const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
-              const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-              return m.fromRadius + (m.toRadius - m.fromRadius) * k
-            })()
-          : ringRadius(node.ring, cluster.spread)
+        const radius = migrationRadius ?? ringRadius(node.ring, cluster.spread)
         node.group.position.set(Math.cos(node.orbitAngle) * radius, bob, Math.sin(node.orbitAngle) * radius)
       }
 
@@ -1189,14 +1196,7 @@ export class StarScene {
       // 位置相对星球本体（组局部坐标：星球在组原点），半径与 bob 由星球当前的轨道参数现算。
       // 透明度沿尾部衰减到 0（顶点色 × additive 混合）。拖拽中星球不动，彗尾贴着星球
       {
-        const cometRadius = node.migration
-          ? (() => {
-              const m = node.migration!
-              const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
-              const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
-              return m.fromRadius + (m.toRadius - m.fromRadius) * k
-            })()
-          : ringRadius(node.ring, cluster.spread)
+        const cometRadius = migrationRadius ?? ringRadius(node.ring, cluster.spread)
         const angleStep = node.orbitSpeed >= 0 ? -1 : 1
         const spacing = LAYOUT.planetRadius * 0.55
         const positions = node.tail.positionAttribute

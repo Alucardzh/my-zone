@@ -142,9 +142,13 @@ import { parseLabelKey, type RectObstacle } from './core/labelLayout'
 import { pickAt, pickDropTarget, resolveClick, type Pick, type PressedTarget } from './core/picking'
 import { CameraRig, sameView, type CameraState } from './core/cameraRig'
 import {
-  TELEMETRY,
+  CAMERA,
   FORM,
-  MIGRATION, CAMERA, PICKING, SEARCH } from './settings'
+  MIGRATION,
+  PICKING,
+  SEARCH,
+  TELEMETRY
+} from './settings'
 import { StarScene, type SceneData, type ScenePoints, type SceneWebsite } from './scene/StarScene'
 import { applyCameraState } from './scene/cameraAdapter'
 
@@ -1284,7 +1288,8 @@ watch(
   () => websitesStore.searchQuery,
   (query, oldQuery) => {
     window.clearTimeout(searchDebounceTimer)
-    // 搜索开始（空 → 有词的瞬间）：在搜索框下方荡一次雷达波（阶段 5，§5.9-7）
+    // 搜索开始（空 → 有词的瞬间）：在画布顶部中心荡一次雷达波（阶段 5，§5.9-7）。
+    // 搜索框在画布外的 Header 里，画布内取顶部中心近似（脉冲的目标是「搜索发生了」的反馈）
     if (oldQuery.trim() === '' && query.trim() !== '' && scene) {
       const rect = canvasRef.value?.getBoundingClientRect()
       if (rect) scene.pulseAt(rect.width / 2, 56, '#63b774')
