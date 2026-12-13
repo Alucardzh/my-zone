@@ -1,11 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { flatPositions } from '../flatLayout'
-import type { ClusterPlacement } from '../starMapLayout'
+import { flatPositions, type FlatLayoutInput } from '../flatLayout'
 import { vec3 } from '../vec'
 import { FORM } from '../../settings'
 
 /** 造一个落位：id 与位置，rank/idealRadius 用不上但接口要求有 */
-const placement = (id: number, x: number, y: number, z: number, radius = 5): ClusterPlacement => ({
+const placement = (id: number, x: number, y: number, z: number, radius = 5): FlatLayoutInput => ({
   id,
   position: vec3(x, y, z),
   direction: vec3(0, 1, 0),

@@ -7,6 +7,9 @@ import { vec3, type Vec3 } from './vec'
 import { LAYOUT } from '../settings'
 import type { ClusterPlacement } from './starMapLayout'
 
+/** 落位 + 星团半径（调用方从 ClusterSpec 拿——ClusterPlacement 本身不带半径） */
+export type FlatLayoutInput = ClusterPlacement & { radius: number }
+
 // 平面内松弛的参数：与立体布局的松弛同一思路（迭代推开 + 向锚点回收），
 // 但锚点就是各自的平面投影（不许被别人推走太远——空间记忆）
 const FLAT_RELAX_SPRING_ITERATIONS = 60
@@ -52,7 +55,7 @@ function relaxFlatOnce(pos: Vec3[], radii: number[], anchors: Vec3[]): void {
  * （只有摊平后会重叠的星团才会被移动；本就在水平方向分开的星团原位不动）。
  * 返回 id → 平面位置；输入顺序与数量任意。
  */
-export function flatPositions(placements: ClusterPlacement[]): Map<number, Vec3> {
+export function flatPositions(placements: readonly FlatLayoutInput[]): Map<number, Vec3> {
   const result = new Map<number, Vec3>()
   if (placements.length === 0) return result
 
