@@ -1367,7 +1367,13 @@ watch(
         now: Date.now()
       })
       lastRankingInput = current
-      if (resolved.planets.length === 0 && resolved.clusters.length === 0) return
+      if (resolved.planets.length === 0 && resolved.clusters.length === 0) {
+        // 没有迁移（变化不足阈值 / 只是无关星球的并列变化）：当前排名就是最新事实，
+        // 快照必须跟上——不刷新的话下一次变化拿的 before 是更旧的排名，
+        // 算出的「旧槽位」会与场景节点的实际槽位脱节（实测：5.51 超出阈值那轮互换没执行就是这个原因）
+        lastRankingInput = current
+        return
+      }
       if (isIdleForMigration()) {
         runMigrations(resolved, current)
         return
