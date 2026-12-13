@@ -8,6 +8,7 @@ import {
   DILATION,
   GHOST,
   LABELS,
+  MIGRATION,
   LAYOUT,
   ORBIT,
   PICKING,
@@ -26,6 +27,7 @@ import {
   packRings,
   rankPlanets,
   ringRadius,
+  slotAngle,
   type OrbitHistory,
   type OrbitSlot
 } from '../core/clusterOrbits'
@@ -33,6 +35,7 @@ import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, sp
 import { cameraReachFor, focusDistanceFor, overviewDistanceFor } from '../core/framing'
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
+import { type PlanetMigration } from '../core/ranking'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, offsetDirection, sphericalFromDirection } from '../core/spherical'
 import {
@@ -186,6 +189,18 @@ interface PlanetNode {
   // 当前的公转角（弧度）：每帧累加；建节点时的初值由 carryOrbitPhase 按 id 续上
   orbitAngle: number
   orbitSpeed: number
+  // 进行中的排名迁移（阶段 3，设计 §5.7）：null = 不在迁移中。迁移把「基础角（slotAngle）与环半径」
+  // 从旧值插值到新值，公转角相对槽位的 delta 不变——星球平滑滑到新轨道，相对位置不变。
+  // 动画走完把 ring / slotAngle / orbitSpeed 落成目标值并清掉本字段；重建（setData）会换掉全部节点，随之作废
+  migration: {
+    fromSlotAngle: number
+    toSlotAngle: number
+    fromSpeed: number
+    toSpeed: number
+    fromRadius: number
+    toRadius: number
+    elapsed: number
+  } | null
   // 悬停锁定的速度倍率：1 = 跟着所在星团的流速，0 = 停住；每帧向目标平滑逼近
   hoverScale: number
   // 浮动用的局部时钟（秒），跟着所在星团的时间流速与自己的悬停锁定推进
@@ -962,11 +977,41 @@ export class StarScene {
 
       // 轨道运动（拖拽中的星球暂停）：角度跟着星团的时间流速与悬停锁定推进，半径跟着展开程度缩放
       if (!node.dragging) {
+        // 排名迁移（阶段 3）：基础角与角速度按 easeInOutCubic 从旧槽位插到新槽位，
+        // 公转角相对槽位的 delta（orbitAngle − slotAngle）保持不变——星球带着自己的相位滑到新轨道。
+        // 动画走完把环 / 槽位基础角 / 角速度落成目标值并清掉迁移；被拖拽的星球不推进迁移（拖完继续）
+        if (node.migration) {
+          const m = node.migration
+          m.elapsed += dt
+          const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
+          const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+          // 基础角走最短弧（换环 / 换槽位的角差可能超过 π）
+          const delta = Math.atan2(Math.sin(m.toSlotAngle - m.fromSlotAngle), Math.cos(m.toSlotAngle - m.fromSlotAngle))
+          const newSlotAngle = m.fromSlotAngle + delta * k
+          // 公转角跟着基础角平移同样的量：相对槽位的 delta 不变
+          node.orbitAngle += newSlotAngle - node.slotAngle
+          node.slotAngle = newSlotAngle
+          node.orbitSpeed = m.fromSpeed + (m.toSpeed - m.fromSpeed) * k
+          if (t >= 1) {
+            // 到位：目标槽位的全部口径落成（carryOrbitPhase 之后的重建按这个 slotAngle 续相位）
+            node.slotAngle = m.toSlotAngle
+            node.orbitSpeed = m.toSpeed
+            node.migration = null
+          }
+        }
         node.orbitAngle += node.orbitSpeed * cluster.timeScale * node.hoverScale * dt
         // 浮动跟着同一套时间流速走：时间膨胀让它变慢，被悬停锁住的星球完全静止
         node.bobTime += dt * cluster.timeScale * node.hoverScale
         const bob = visual.bob * Math.sin(node.bobTime * ORBIT.bobFrequency + node.phase)
-        const radius = ringRadius(node.ring, cluster.spread)
+        // 迁移中半径按同一进度插值（from/to 已含星团 spread）；不在迁移中按当前环算
+        const radius = node.migration
+          ? (() => {
+              const m = node.migration!
+              const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
+              const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+              return m.fromRadius + (m.toRadius - m.fromRadius) * k
+            })()
+          : ringRadius(node.ring, cluster.spread)
         node.group.position.set(Math.cos(node.orbitAngle) * radius, bob, Math.sin(node.orbitAngle) * radius)
       }
 
@@ -1525,6 +1570,9 @@ export class StarScene {
       slotAngle: slot.angle,
       orbitAngle,
       orbitSpeed,
+      // 迁移不在重建路径上：迁移是「节点不动、槽位参数插值」的操作（planetMigrations），
+      // 重建意味着 rank 已经变了、节点按新 rank 全部重建，没有迁移可言
+      migration: null,
       hoverScale: 1,
       bobTime,
       heat,
@@ -1536,6 +1584,40 @@ export class StarScene {
       phase,
       dragging: false
     })
+  }
+
+  /**
+   * 排名迁移（阶段 3，设计 §5.7）：热度变化后名次互换的星球平滑滑到新轨道。
+   * migrations 的 ring/slot 来自调用方按新旧两次 assignOrbits 算出的槽位；这里把每个
+   * 受影响节点的基础角与角速度从旧槽位插值到新槽位（环半径由新环号决定——迁移把 ring
+   * 先落成目标值、半径的过渡由「slotAngle 的基础角插值 + 半径按迁移进度插值」一起呈现，
+   * 为此把旧半径与新半径都记进迁移状态，每帧插值位置而不是只插角度）。
+   * 星球不在场景里（刚被删除）时跳过；正在拖拽的星球照常迁移（拖拽只改归属，迁移是热度的事）。
+   */
+  planetMigrations(migrations: PlanetMigration[]): void {
+    for (const m of migrations) {
+      const node = this.planets.get(m.id)
+      if (!node) continue
+      const cluster = this.clusters.get(node.clusterId)
+      if (!cluster) continue
+      const fromSlotAngle = node.slotAngle
+      const toSlotAngle = slotAngle(m.toSlot, m.toSlots, m.toRing)
+      const fromRadius = ringRadius(node.ring, cluster.spread)
+      const toRadius = ringRadius(m.toRing, cluster.spread)
+      // 半径与基础角一起插值：给节点挂一个扩展的迁移状态
+      node.migration = {
+        fromSlotAngle,
+        toSlotAngle,
+        fromSpeed: node.orbitSpeed,
+        toSpeed: orbitSpeedFor(m.toRing),
+        fromRadius,
+        toRadius,
+        elapsed: 0
+      }
+      // 目标环号立即落成：标注避让、拾取半径按环半径算的地方每帧用插值半径，ring 只在
+      // 迁移结束后才有意义（下一轮迁移的起点）；先落目标值避免迁移途中再触发迁移时起点错乱
+      node.ring = m.toRing
+    }
   }
 
   /** 释放星团与星球占的资源并清空（共享的几何体、贴图，以及不随数据重建的背景、航线微粒与后期处理不在其中） */
