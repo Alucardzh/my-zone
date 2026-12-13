@@ -46,6 +46,7 @@ import {
 } from '../core/picking'
 import { overviewStateFor, type CameraRig, type CameraRigBounds, type CameraState } from '../core/cameraRig'
 import { LabelLayer, type LabelFrame, type LabelItem } from './LabelLayer'
+import { createReticle, type Reticle } from './Reticle'
 import { createAtmosphereMaterial } from './atmosphere'
 import { createBackground, type Background } from './background'
 import { createPostProcessing, type PostProcessing } from './effects'
@@ -260,6 +261,9 @@ export class StarScene {
 
   // DOM 标注图层：attachLabels 之后才有值；没挂图层时场景照常渲染，只是没有标注
   private labelLayer: LabelLayer | null = null
+  // DOM 瞄准框图层：attachReticle 之后才有值；不属于场景数据——setData / clearObjects 不动它，
+  // 显隐与跟随由锁定状态驱动（Task 4 接锁定数据后生效）
+  private reticleLayer: Reticle | null = null
   private focusedCategoryId: number | null = null
 
   private readonly renderer: THREE.WebGLRenderer
@@ -679,6 +683,18 @@ export class StarScene {
     return this.labelLayer
   }
 
+  /** 挂上 DOM 瞄准框图层（同 attachLabels 的模式）；dispose 时一并摘除 */
+  attachReticle(container: HTMLElement): Reticle {
+    this.reticleLayer?.dispose()
+    this.reticleLayer = createReticle(container)
+    return this.reticleLayer
+  }
+
+  /** DOM 瞄准框图层：attachReticle 之后才有值；没挂时锁定跟随也不画 */
+  get reticle(): Reticle | null {
+    return this.reticleLayer
+  }
+
   /**
    * 图层里该有哪些标注（setData 之后有效）：显示着的星团各一条（名称、星球数、主色），
    * 它们里面的星球各一条，紧跟在它的星团后面。隐藏的分类不占位。
@@ -928,7 +944,22 @@ export class StarScene {
     this.post.render()
     this.frameMs = performance.now() - renderStartedAt
     this.frames++
+    this.updateReticle()
     this.updateLabels(dt)
+  }
+
+  /**
+   * 瞄准框的每帧数据（挂了图层时才算）。
+   * 本阶段先不接锁定数据——lockedPlanetId 要到 Task 4（setLockedPlanet）才出现，
+   * 那时在这里接上：投影锁定的星球世界坐标（projectTo 可达，同 updateLabels 里的用法），
+   * 屏幕坐标与屏幕半径调 reticle.retarget；hide 由 GalaxyView 经 setLockedPlanet(null) 触发。
+   * 所以现在只在锁定星球存在且挂了图层时才有事可做，其余帧直接返回——瞄准框不出现。
+   */
+  private updateReticle(): void {
+    const reticle = this.reticleLayer
+    // Task 4 接锁定跟随：lockedPlanetId 非 null 时投影星球世界坐标后调 reticle.retarget
+    const lockedPlanetId = null as number | null
+    if (reticle === null || lockedPlanetId === null) return
   }
 
   /**
@@ -1183,6 +1214,8 @@ export class StarScene {
     this.world.clear()
     this.labelLayer?.dispose()
     this.labelLayer = null
+    this.reticleLayer?.dispose()
+    this.reticleLayer = null
     this.disposed = true
   }
 

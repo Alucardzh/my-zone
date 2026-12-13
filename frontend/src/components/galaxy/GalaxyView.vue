@@ -1013,6 +1013,9 @@ onMounted(() => {
       if (activePointers.size > 0) return
       setHover(key ? parseLabelKey(key) : null)
     }
+    // 瞄准框图层：挂同一个宿主上，z-index 在标注图层之上（Reticle.ts 里自己写高）。
+    // 本任务先不接锁定数据——没有 show 调用，瞄准框不出现；Task 4/6 接锁定与清除
+    created.attachReticle(labelHost)
   }
   rebuild()
   sceneReady.value = true

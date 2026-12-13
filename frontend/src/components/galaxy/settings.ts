@@ -226,3 +226,18 @@ export const GHOST = {
   // 轨道线、星云、航线细线与航线微粒的亮度缩放目标
   planetOpacity: 0.08,
 }
+
+// 瞄准框常量：锁定星球时盖在它上面的角括号图层（scene/Reticle.ts）。
+// 单位：sizePx / cornerLenPx / cornerGapPx / strokeWidthPx / labelFontPx / sublabelFontPx 为 CSS 像素，
+// enterSeconds / fadeSeconds 为秒，color 是十六进制色值（--primary-400 的值），其余无单位
+export const RETICLE = {
+  sizePx: 44, // 收拢完成后的基准边长（像素）：角括号分布半径不小于它的一半
+  cornerLenPx: 12, // 单个角括号每条边的长度（像素）
+  cornerGapPx: 8, // 角括号在角上的退让距离（沿两条边各退这么多，像素）——括号不顶着边框画
+  strokeWidthPx: 2, // 角括号线条的粗细（像素）
+  enterSeconds: 0.35, // 入场收拢动画的时长（秒）：从 sizePx × 2.2 收拢到 sizePx
+  fadeSeconds: 0.25, // 淡出时长（秒）：hide 之后不透明度渐隐，到时把 DOM 收起来
+  color: '#63b774', // 角括号与文字的主色（品牌绿 --primary-400）
+  labelFontPx: 12, // 星球名的字号（像素）
+  sublabelFontPx: 11, // 主机名的字号（像素）
+}
