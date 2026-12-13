@@ -13,6 +13,17 @@ export const MIGRATION = {
   idleSeconds: 0.4, // 排队的迁移在「无悬停、无按住、无飞行」持续这么久后执行（秒）
 }
 
+// 形态切换与闲置巡航（阶段 4，设计 §5.13）：集中成一个对象，以后接设置界面就改这里
+export const FORM = {
+  flatBelowZoom: 0.5, // 缩放比 z（镜头距离 ÷ 全景距离）低于它摊平
+  solidAboveZoom: 0.75, // z 高于它恢复立体；两者之间是缓冲带（滞后判定，防临界抖动）
+  morphSeconds: 1.2, // 摊平 / 展开变形动画时长（秒），easeInOutCubic
+  idleSeconds: 60, // 无任何操作进入闲置巡航的时长（秒）
+  cruiseSpeedDegPerSec: 1, // 巡航时全景环绕的角速度（度/秒）
+  focusElevationDeg: 60, // 平面形态聚焦星团时镜头离水平面的仰角（度）——俯视
+  recoverSeconds: 1.0, // 巡航退出时飞回保存视角的时长（秒）
+}
+
 // 星图布局常量：星球尺寸、星团内环/环距/容量、核心与展开程度、
 // 星团间排布与重叠消解的迭代参数、星图包围球半径的下限与空星团的占位半径
 export const LAYOUT = {
