@@ -111,7 +111,7 @@ export class RouteParticles {
 
   /**
    * 一条航线的亮度乘子（0–1，1 = 原样；搜索筛选时按所在星团的幽灵缩放调，见 StarScene.update）：
-   * 只改写该航线各颗微粒的顶点颜色（建航线时算好的基础颜色 × 乘子，直接重写不累乘），不重建缓冲区与材质。
+   * 只改写该航线各颗微粒的顶点颜色（建航线时算好的基础颜色 × 乘子，直接重写不累乘），不重建缓冲区。
    * 乘子没变时什么都不写；航线不存在（隐藏的星团没有微粒航线）时也什么都不做
    */
   setRouteBrightness(routeId: number, multiplier: number): void {
@@ -127,6 +127,19 @@ export class RouteParticles {
         colors.setXYZ(colorOffset(index, particle, perRoute) / 3, r * multiplier, g * multiplier, b * multiplier)
       }
       colors.needsUpdate = true
+      return
+    }
+  }
+
+  /**
+   * 一条航线的终点跟随（阶段 3）：星团沿航线迁移时，每帧把该航线的终点改写成星团的当前位置——
+   * 微粒的位置是「终点 × 进度」，下一帧 update 自然沿着新终点分布，微粒跟着星团滑。
+   * 只改 routes 里的 to（向量就地改写，不分配）；航线不存在时什么都不做
+   */
+  setRouteEndpoint(routeId: number, to: { x: number; y: number; z: number }): void {
+    for (const route of this.buffers.routes) {
+      if (route.id !== routeId) continue
+      route.to.set(to.x, to.y, to.z)
       return
     }
   }

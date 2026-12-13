@@ -35,7 +35,7 @@ import { iconOpacityFor, orbitLineOpacityFor, proximityForView, smoothToward, sp
 import { cameraReachFor, focusDistanceFor, overviewDistanceFor } from '../core/framing'
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
-import { type PlanetMigration } from '../core/ranking'
+import { type ClusterMigration, type PlanetMigration } from '../core/ranking'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, offsetDirection, sphericalFromDirection } from '../core/spherical'
 import {
@@ -266,6 +266,15 @@ interface ClusterNode {
   // 航线细线（主星 → 星团核心）的材质与基准不透明度：幽灵化时与航线微粒一起压暗。
   // 隐藏的分类不画航线，为 null
   routeLine: { material: THREE.LineBasicMaterial; baseOpacity: number } | null
+  // 航线细线的几何体（两个顶点：原点与中心）：星团迁移时每帧改写第二个顶点。隐藏的分类为 null
+  routeGeometry: THREE.BufferGeometry | null
+  // 进行中的星团迁移（阶段 3）：null = 不在迁移中。位置沿「旧位置 → 新位置」直线插值，
+  // 航线细线端点与微粒终点每帧跟着写。动画走完清掉；重建随之作废
+  migration: {
+    fromPosition: THREE.Vector3
+    toPosition: THREE.Vector3
+    elapsed: number
+  } | null
 }
 
 export class StarScene {
@@ -478,6 +487,7 @@ export class StarScene {
       const center = new THREE.Vector3(placement.position.x, placement.position.y, placement.position.z)
       // 航线细线的材质与基准不透明度（隐藏的分类没有航线，为 null）：下面建航线时赋值
       let routeLine: ClusterNode['routeLine']
+      let routeGeometry: THREE.BufferGeometry | null = null
 
       const group = new THREE.Group()
       group.position.copy(center)
@@ -637,7 +647,9 @@ export class StarScene {
         coreHalo,
         nebula,
         nebulaBaseOpacity,
-        routeLine
+        routeLine,
+        routeGeometry,
+        migration: null
       })
     })
 
@@ -929,6 +941,35 @@ export class StarScene {
       // 按 clusterGhostScale 缩放（只改透明度，不改几何与拾取）。ghostLevel 的平滑系数与
       // 星球淡化是同一个 0.12，两样一起渐暗渐亮；接近度本来逐帧算，幽灵缩放跟着它一起
       // 每帧重写这些量，不用额外的过渡状态
+      // 星团迁移（阶段 3）：位置沿「旧 → 新」直线插值，center 同步（proximity/标注/拾取都读它）；
+      // 轨道面朝向不变（axis 跟着「原点 → 位置」方向重算——迁移只挪距离不换方向？不对：
+      // 位置变了方向就变了。axis 是轨道面法向 =「主星 → 星团」方向，必须跟着位置重算，
+      // 星团组的位置移动只改 group.position；组内的轨道面姿态由 group.quaternion 决定，
+      // 方向变了姿态也得跟着转，否则轨道面还停在旧朝向。这里重算 quaternion 与 axis
+      if (cluster.migration) {
+        const m = cluster.migration
+        m.elapsed += dt
+        const t = Math.min(m.elapsed / MIGRATION.animateSeconds, 1)
+        const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+        const pos = cluster.group.position
+        pos.lerpVectors(m.fromPosition, m.toPosition, k)
+        cluster.center.copy(pos)
+        if (pos.lengthSq() > 1e-12) {
+          const dir = this.tmpVector.copy(pos).normalize()
+          cluster.axis.copy(dir)
+          cluster.group.quaternion.setFromUnitVectors(this.localUp, dir)
+          cluster.inverseQuaternion.copy(cluster.group.quaternion).invert()
+        }
+        // 航线细线端点跟随（第二个顶点）
+        if (cluster.routeGeometry) {
+          const attr = cluster.routeGeometry.getAttribute('position') as THREE.BufferAttribute
+          attr.setXYZ(1, pos.x, pos.y, pos.z)
+          attr.needsUpdate = true
+        }
+        // 微粒终点跟随
+        this.routeParticles.setRouteEndpoint(cluster.id, pos)
+        if (t >= 1) cluster.migration = null
+      }
       cluster.ghostLevel += ((cluster.ghost ? 1 : 0) - cluster.ghostLevel) * 0.12
       const ghostScale = clusterGhostScale(cluster)
 
@@ -1594,6 +1635,24 @@ export class StarScene {
    * 为此把旧半径与新半径都记进迁移状态，每帧插值位置而不是只插角度）。
    * 星球不在场景里（刚被删除）时跳过；正在拖拽的星球照常迁移（拖拽只改归属，迁移是热度的事）。
    */
+  /**
+   * 星团迁移（阶段 3）：热度变化后名次互换的星团沿「旧位置 → 新位置」直线滑动
+   * （航线本身就是直线——「沿航线滑动」就是走这条线）。1.2 秒 easeInOutCubic；
+   * 航线细线的端点与微粒的终点在 update 里每帧跟随当前位置。星团不在场景里时跳过；
+   * 幽灵化的星团照常滑（透明度不变）；聚焦 / 锁定的镜头目标点由每帧 retarget 或节点
+   * 世界坐标自动跟随，这里不做二次飞行。
+   */
+  clusterMigrations(migrations: Array<ClusterMigration & { toPosition: { x: number; y: number; z: number } }>): void {
+    for (const m of migrations) {
+      const node = this.clusters.get(m.id)
+      if (!node) continue
+      node.migration = {
+        fromPosition: node.group.position.clone(),
+        toPosition: new THREE.Vector3(m.toPosition.x, m.toPosition.y, m.toPosition.z),
+        elapsed: 0
+      }
+    }
+  }
   planetMigrations(migrations: PlanetMigration[]): void {
     for (const m of migrations) {
       const node = this.planets.get(m.id)
