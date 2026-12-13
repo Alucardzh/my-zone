@@ -89,8 +89,8 @@ export function createReticle(container: HTMLElement): Reticle {
   let drawnX = NaN
   let drawnY = NaN
   let drawnRadius = NaN
-  // 入场收拢进行中：期间 retarget 不写括号与文字的位置（过渡在管它们），只记下新的分布半径，
-  // 收拢结束后的下一次 retarget 一次性落位
+  // 入场收拢进行中：期间括号与文字的位置由收拢过渡在管，retarget 不去碰它们（只更新框心与分布半径）；
+  // 收拢结束后的下一次 retarget 直接落位
   let entering = false
   // 入场收拢的计时器：到时撤掉括号与文字上的过渡，之后的每帧跟随才是直接落位
   let enterTimer: number | null = null
@@ -149,15 +149,22 @@ export function createReticle(container: HTMLElement): Reticle {
       // 分布半径与星球可点半径同一公式（PICKING.planetScale / planetPadPx）：保证括号框住可点范围
       spreadRadius = Math.max(radiusPx * PICKING.planetScale + PICKING.planetPadPx, RETICLE.sizePx / 2)
 
-      // 藏着或入场收拢中都不写位置：位置留到收拢结束后的下一次 retarget 一次性落位
-      if (!visible || entering) return
+      // 藏着时不写：位置留到 show 之后的下一次 retarget
+      if (!visible) return
 
-      // 每帧只写 transform（值变了才写）：根节点把中心带到 (x, y)，括号摆到分布半径上
-      if (drawnX !== x || drawnY !== y || drawnRadius !== spreadRadius) {
+      // 框心跟随不在入场动画里（过渡只挂括号与文字，见 setSpread）：入场期间也直接落位——
+      // 锁定建立时镜头正飞向星球，框心必须每帧跟上去，挡掉的话 show 后 0.35 秒内框心停在旧位置
+      if (drawnX !== x || drawnY !== y) {
         drawnX = x
         drawnY = y
-        drawnRadius = spreadRadius
         rootStyle.transform = `translate3d(${x}px, ${y}px, 0)`
+      }
+
+      // 括号与文字只按分布半径摆放（中心由根节点的 transform 带），入场收拢期间位置由过渡在管、
+      // 不碰；show 把 drawnRadius 复位成 NaN，收拢结束后的第一次 retarget 必定按当时的分布半径
+      // 落位一次（收拢期间半径可能已经变过），之后值没变就不写
+      if (!entering && drawnRadius !== spreadRadius) {
+        drawnRadius = spreadRadius
         // 文字块贴在括号外右上：横着偏出分布半径，竖着抬到上缘
         textBlock.style.transform = `translate3d(${spreadRadius}px, ${-spreadRadius}px, 0)`
         placeCorners(spreadRadius)

@@ -229,6 +229,51 @@ describe('CameraRig', () => {
     rig.zoom(0.5); rig.zoom(0.5)
     expect(rig.goal().distance).toBeCloseTo(50)
   })
+  it('retarget 只改目标点：方位角、极角、距离不动，当前值经平滑跟上', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.retarget(10, 20, 30)
+    // 目标值里只有 target 变了，朝向与距离原样保留
+    const goal = rig.goal()
+    expect(goal.target).toEqual(vec3(10, 20, 30))
+    expect(goal.azimuth).toBeCloseTo(0, 9)
+    expect(goal.polar).toBeCloseTo(Math.PI / 2, 9)
+    expect(goal.distance).toBeCloseTo(200, 9)
+    // update 之后当前值向新目标点收敛，朝向与距离不动
+    run(rig, 2)
+    const now = rig.current()
+    expect(now.target.x).toBeCloseTo(10, 3)
+    expect(now.target.y).toBeCloseTo(20, 3)
+    expect(now.target.z).toBeCloseTo(30, 3)
+    expect(now.azimuth).toBeCloseTo(0, 9)
+    expect(now.polar).toBeCloseTo(Math.PI / 2, 9)
+    expect(now.distance).toBeCloseTo(200, 9)
+  })
+  it('飞行中 retarget：飞行不中断、进度不重置，终点改到新的目标点', () => {
+    const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
+    rig.flyTo({ target: vec3(50, 0, 0) })
+    run(rig, 0.4)
+    expect(rig.isFlying()).toBe(true)
+    // 飞行已走到缓动曲线的 0.4 / 1.2 处：k = ease(1/3) = 4/27，当前 y 还在 0
+    expect(rig.current().target.x).toBeCloseTo(50 * (4 / 27), 6)
+    // 飞行途中 retarget 到 B 点：不取消飞行、进度不清零，终点（目标值）改成 B
+    rig.retarget(0, 30, 0)
+    expect(rig.isFlying()).toBe(true)
+    const goal = rig.goal()
+    expect(goal.target).toEqual(vec3(0, 30, 0))
+    expect(goal.distance).toBeCloseTo(200, 9)
+    // 再推一帧：进度接着走（elapsed 累计 0.4 + 1/60，k = ease(0.35) = 4 × 0.35³），
+    // 当前点从起点向 B 插值——要是 retarget 重置了飞行，这里会跳回起点
+    rig.update(1 / 60)
+    expect(rig.current().target.y).toBeCloseTo(30 * 4 * Math.pow(0.4 + 1 / 60, 3) / Math.pow(1.2, 3), 6)
+    // 飞行按原来的时长结束，终点是 B
+    run(rig, CAMERA.flightSeconds)
+    expect(rig.isFlying()).toBe(false)
+    const now = rig.current()
+    expect(now.target.x).toBeCloseTo(0, 5)
+    expect(now.target.y).toBeCloseTo(30, 5)
+    expect(now.target.z).toBeCloseTo(0, 5)
+    expect(now.distance).toBeCloseTo(200, 5)
+  })
   it('飞行途中平移：飞行取消，之后不再向原来的目的地收敛', () => {
     const rig = new CameraRig(BOUNDS); rig.jumpTo(HOME)
     rig.flyTo({ distance: 50 }); run(rig, 0.4); rig.pan(10, 0)

@@ -293,6 +293,8 @@ export class StarScene {
   private readonly tmpView = new THREE.Vector3()
   // 投影结果的落点：project 返回新对象之前先写在这里
   private readonly projected = { x: 0, y: 0, depth: 0, radius: 0 }
+  // 锁定星球瞄准框的投影落点（lockedPlanetScreenPoint）：每帧复用，不新分配
+  private readonly tmpScreen = { x: 0, y: 0, depth: 0, radius: 0 }
   // 标注帧（updateLabels）每帧用的缓冲，每帧清空复用、不在每帧里新分配对象：
   // 交给图层的帧与障碍（圆 + HUD 面板矩形），投影用的点、结果与视口，以及逐个复用的帧 / 障碍圆对象
   private readonly labelFrames: LabelFrame[] = []
@@ -340,6 +342,11 @@ export class StarScene {
   private hover: Pick = null
   // 搜索高亮集（setSearchHighlight 记下）：其中的星球的名字强制显示，见 updateLabels
   private readonly searchHighlight = new Set<number>()
+  // 快速定位的锁定对（setLockedPlanet 记下）：锁定的星球 id 与它所在的星团 id，两者成对出现或成对为 null。
+  // 它驱动三件事：该星球的公转冻结（update 里与悬停取或）、镜头目标点的每帧跟随（lockedPlanetTarget）、
+  // 瞄准框的每帧跟随（updateReticle）。星球 id 悬空（重建后星球没了）时 setLockedPlanet 的安全网会把它整对清掉
+  private lockedPlanetId: number | null = null
+  private lockedClusterId: number | null = null
   private disposed = false
 
   constructor(canvas: HTMLCanvasElement) {
@@ -412,6 +419,12 @@ export class StarScene {
     // 不然旧集里的 id 对不上新节点，筛选状态会静默丢失或错乱。
     // 星团级幽灵化（ghost / ghostLevel）随旧节点一起释放，新建的星团初值即「原样」
     this.searchHighlight.clear()
+
+    // 锁定对随旧节点一起作废：旧 id 指向的星球已经不在了，留着的话每帧跟随、公转冻结与瞄准框
+    // 会查一个悬空 id。锁定期间的数据改动（Task 6 的调用方监听 store）会紧接着重设锁定对，
+    // 这里只负责不把旧 id 带进新场景
+    this.lockedPlanetId = null
+    this.lockedClusterId = null
 
     // 布局按全部分类算，隐藏的也占位——隐藏一个分类不会让其余星团挪动；主色只由分类 id 决定
     const layouts = data.categories.map(category => {
@@ -754,6 +767,88 @@ export class StarScene {
   }
 
   /**
+   * 记下快速定位的锁定对（GalaxyView 经 store 监听调用，Task 6 接线）：星球与它的星团成对出现或成对为 null。
+   * 星球此刻不在场景里（id 悬空——刚被删除，或重建后还没重设）时整对置 null：锁定对不许悬空，
+   * 否则每帧跟随与瞄准框会拿着旧 id 去查一个不存在的节点。null 则直接清掉锁定。
+   * 星团 id 由调用方一并给出（store 的锁定对里带着），这里只在星球存在时记下，不做其他事。
+   */
+  setLockedPlanet(planetId: number | null, clusterId: number | null): void {
+    if (planetId === null || clusterId === null || !this.planets.has(planetId)) {
+      this.lockedPlanetId = null
+      this.lockedClusterId = null
+      return
+    }
+    this.lockedPlanetId = planetId
+    this.lockedClusterId = clusterId
+  }
+
+  /**
+   * 定位视角（快速定位锁定的镜头落点）：以该星球所在星团的 focusView 为基底，
+   * 目标点从星团中心向星球此刻的世界坐标（含公转相位）偏移 CAMERA.lockedTargetOffset——
+   * 星球留在画面里、星团还能看到。方位角、极角与距离沿用聚焦视角：镜头到星团的取景不变，只有目标点挪。
+   * 星球不在场景里（id 悬空）时退回全景——调用方（Task 6）拿到的状态仍可用，不抛错。
+   */
+  focusPlanetView(planetId: number): CameraState {
+    const node = this.planets.get(planetId)
+    const cluster = node ? this.clusters.get(node.clusterId) : undefined
+    if (!node || !cluster) return this.focusView(null).state
+
+    // 星球此刻的世界坐标：星球组挂在星团组下，getWorldPosition 含星团组的旋转与平移（公转相位已落进局部坐标）
+    node.group.getWorldPosition(this.tmpVector)
+    const base = this.focusView(cluster.id).state
+    const k = CAMERA.lockedTargetOffset
+    return {
+      target: vec3(
+        cluster.center.x + (this.tmpVector.x - cluster.center.x) * k,
+        cluster.center.y + (this.tmpVector.y - cluster.center.y) * k,
+        cluster.center.z + (this.tmpVector.z - cluster.center.z) * k
+      ),
+      azimuth: base.azimuth,
+      polar: base.polar,
+      distance: base.distance
+    }
+  }
+
+  /**
+   * 锁定星球此刻的镜头目标点（世界坐标，GalaxyView 每帧拿去 rig.retarget）：星团中心向星球偏移
+   * CAMERA.lockedTargetOffset——focusPlanetView 落点与每帧跟随用的是同一个公式，镜头落定后星球
+   * 继续公转（镜头目标点也跟着它走，聚焦距离不变）。星球到镜头背后、或锁定对悬空（星球没了、
+   * 星团没了）时返回 null：GalaxyView 那一帧不改目标点，镜头停在原地等下一帧。
+   */
+  lockedPlanetTarget(): Vec3 | null {
+    // 锁定对成对出现或成对为 null：两个 id 都在才算锁定
+    if (this.lockedPlanetId === null || this.lockedClusterId === null) return null
+    const node = this.planets.get(this.lockedPlanetId)
+    if (!node) return null
+    // 星团按星球自己的 clusterId 取：focusPlanetView 用「该星球所在星团」，每帧跟随与它是同一个口径
+    const cluster = this.clusters.get(node.clusterId)
+    if (!cluster) return null
+    node.group.getWorldPosition(this.tmpVector2)
+    const k = CAMERA.lockedTargetOffset
+    return vec3(
+      cluster.center.x + (this.tmpVector2.x - cluster.center.x) * k,
+      cluster.center.y + (this.tmpVector2.y - cluster.center.y) * k,
+      cluster.center.z + (this.tmpVector2.z - cluster.center.z) * k
+    )
+  }
+
+  /**
+   * 锁定星球在屏幕上的位置与渲染半径（瞄准框的每帧数据，CSS 像素与画布同原点）。
+   * radius 是星球组缩放后的屏幕半径（与 screenPoints 同一算法），Reticle 的分布半径公式直接吃它。
+   * 没有锁定、星球不在场景里（悬空 id）、或者在镜头背后（projectTo 返回 false）时返回 null：
+   * 星球在镜头背后时瞄准框停在原地不动，不跟着镜像位置跑。
+   */
+  lockedPlanetScreenPoint(): { x: number; y: number; radius: number } | null {
+    const node = this.lockedPlanetId === null ? undefined : this.planets.get(this.lockedPlanetId)
+    if (!node) return null
+    this.syncCamera()
+    if (!this.projectTo(node.group.getWorldPosition(this.tmpVector), LAYOUT.planetRadius * node.group.scale.x, this.tmpScreen)) {
+      return null
+    }
+    return { x: this.tmpScreen.x, y: this.tmpScreen.y, radius: this.tmpScreen.radius }
+  }
+
+  /**
    * 暂停 / 恢复渲染（页面隐藏 / 再次可见时 GalaxyView 调）：暂停期间 update 什么都不做——不出帧、
    * 场景时钟不推进、不算标注帧。镜头状态机在 GalaxyView 里照常推进，不受影响。
    */
@@ -859,8 +954,10 @@ export class StarScene {
       if (!cluster) continue
       const visual = statusVisual(node.status)
 
-      // 悬停锁定：正被悬停的星球平滑降到停住，指针移开后平滑回到所在星团的流速
-      const locked = this.hover?.kind === 'planet' && this.hover.id === node.id
+      // 悬停锁定与快速定位的锁定取或：两者任一命中，这颗星球平滑降到停住；
+      // 指针移开、锁定解除后平滑回到所在星团的流速（同一个 hoverScale 通道，目标都是 0）
+      const locked =
+        (this.hover?.kind === 'planet' && this.hover.id === node.id) || node.id === this.lockedPlanetId
       node.hoverScale = smoothToward(node.hoverScale, locked ? 0 : 1, dt, DILATION.hoverLockSeconds)
 
       // 轨道运动（拖拽中的星球暂停）：角度跟着星团的时间流速与悬停锁定推进，半径跟着展开程度缩放
@@ -949,17 +1046,17 @@ export class StarScene {
   }
 
   /**
-   * 瞄准框的每帧数据（挂了图层时才算）。
-   * 本阶段先不接锁定数据——lockedPlanetId 要到 Task 4（setLockedPlanet）才出现，
-   * 那时在这里接上：投影锁定的星球世界坐标（projectTo 可达，同 updateLabels 里的用法），
-   * 屏幕坐标与屏幕半径调 reticle.retarget；hide 由 GalaxyView 经 setLockedPlanet(null) 触发。
-   * 所以现在只在锁定星球存在且挂了图层时才有事可做，其余帧直接返回——瞄准框不出现。
+   * 瞄准框的每帧数据（挂了图层、且锁定了星球时才算）：投影锁定的星球世界坐标，
+   * 屏幕坐标与屏幕半径交给 reticle.retarget。星球在镜头背后时（projectTo 返回 false）不调——
+   * 那时的投影是镜像位置，瞄准框停在原地不动，星球转回镜头前方继续跟。
+   * show / hide 由 GalaxyView 驱动（锁定建立时 show，setLockedPlanet(null) 时 hide），这里只管跟随。
    */
   private updateReticle(): void {
     const reticle = this.reticleLayer
-    // Task 4 接锁定跟随：lockedPlanetId 非 null 时投影星球世界坐标后调 reticle.retarget
-    const lockedPlanetId = null as number | null
-    if (reticle === null || lockedPlanetId === null) return
+    if (reticle === null || this.lockedPlanetId === null) return
+    const point = this.lockedPlanetScreenPoint()
+    if (point === null) return
+    reticle.retarget(point.x, point.y, point.radius)
   }
 
   /**

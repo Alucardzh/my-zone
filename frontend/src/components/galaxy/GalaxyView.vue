@@ -351,6 +351,12 @@ const animate = (now: number) => {
   // 镜头：范围 → 视场 → 推进一帧 → 写进相机
   rig.setBounds(scene.bounds())
   rig.setLens((scene.camera.fov * Math.PI) / 180, scene.camera.aspect)
+  // 快速定位的锁定跟随：锁定存在时每帧把目标点改成「星团中心向锁定星球偏移 60%」后的世界坐标，
+  // 在 rig.update 之前调（这一帧的目标值先落定，镜头再朝它平滑/飞行）。retarget 只改目标点，
+  // 不碰方位角、极角与距离，也不取消飞行——星球公转时镜头目标点每帧跟着它走，聚焦距离不变。
+  // 锁定对悬空（星球刚被删掉、重建还没重设）时返回 null：这一帧不改目标点，镜头停在原地
+  const lockedTarget = scene.lockedPlanetTarget()
+  if (lockedTarget !== null) rig.retarget(lockedTarget.x, lockedTarget.y, lockedTarget.z)
   rig.update(dt)
   applyCameraState(scene.camera, rig.current())
 
