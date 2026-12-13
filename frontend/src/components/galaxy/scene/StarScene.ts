@@ -6,6 +6,7 @@ import { ConnectionStatus } from '@/types'
 import {
   CAMERA,
   DILATION,
+  FORM,
   GHOST,
   LABELS,
   MIGRATION,
@@ -36,6 +37,7 @@ import { cameraReachFor, focusDistanceFor, overviewDistanceFor } from '../core/f
 import { decayHeat } from '../core/heat'
 import { labelKey, type LabelObstacle, type Obstacle, type RectObstacle } from '../core/labelLayout'
 import { type ClusterMigration, type PlanetMigration } from '../core/ranking'
+import { flatPositions } from '../core/flatLayout'
 import { clusterSpecsFrom, heatShare, layoutStarMap } from '../core/starMapLayout'
 import { clampPolar, offsetDirection, sphericalFromDirection } from '../core/spherical'
 import {
@@ -268,6 +270,19 @@ interface ClusterNode {
   routeLine: { material: THREE.LineBasicMaterial; baseOpacity: number } | null
   // 航线细线的几何体（两个顶点：原点与中心）：星团迁移时每帧改写第二个顶点。隐藏的分类为 null
   routeGeometry: THREE.BufferGeometry | null
+  // 立体落位（§5.13）：迁移完成后的世界坐标（迁移动画期间每帧更新）——摊平插值的「形态 A」
+  solidPosition: THREE.Vector3
+  // 平面落位（§5.13）：方位角与水平距离保持、高度归零、平面内松弛推开（core/flatLayout）
+  flatPosition: THREE.Vector3
+  // 摊平动画（阶段 4）：null = 不在变形中。位置与轨道面朝向按 easeInOutCubic 在立体 / 平面两套值之间插值；
+  // toFlatness 是本次动画的目标（0 = 立体，1 = 平面）。动画结束 currentFlatness 落成目标值并清掉本字段
+  flatMorph: {
+    fromFlatness: number
+    toFlatness: number
+    elapsed: number
+  } | null
+  // 当前的摊平程度（0 = 立体，1 = 平面）：变形动画的起点 / 终点记录
+  currentFlatness: number
   // 进行中的星团迁移（阶段 3）：null = 不在迁移中。位置沿「旧位置 → 新位置」直线插值，
   // 航线细线端点与微粒终点每帧跟着写。动画走完清掉；重建随之作废
   migration: {
@@ -467,7 +482,9 @@ export class StarScene {
       })),
       data.now
     )
-    const placementById = new Map(layoutStarMap(specs).map(placement => [placement.id, placement] as const))
+    const placements = layoutStarMap(specs).map((placement, index) => ({ ...placement, radius: specs[index].radius }))
+    const flatById = flatPositions(placements)
+    const placementById = new Map(placements.map(placement => [placement.id, placement] as const))
     // 航线的热度占比 = 该星团热度 ÷ 最热星团热度（全部分类里最热的那个，含隐藏的）；
     // 全都没有热度时（maxHeat 为 0）一律取 0
     const maxHeat = Math.max(0, ...specs.map(spec => spec.heat))
@@ -485,6 +502,10 @@ export class StarScene {
       if (!placement) return
       const { category, accent } = layout
       const center = new THREE.Vector3(placement.position.x, placement.position.y, placement.position.z)
+      // 平面落位（阶段 4）：方位角与水平距离保持、高度归零、平面内松弛推开
+      // 一定找得到：flatById 就是按这份 placements 算的（与 placementById 同源）
+      const flatPos = flatById.get(category.id) ?? placement.position
+      const flatPosition = new THREE.Vector3(flatPos.x, flatPos.y, flatPos.z)
       // 航线细线的材质与基准不透明度（隐藏的分类没有航线，为 null）：下面建航线时赋值
       let routeLine: ClusterNode['routeLine']
       let routeGeometry: THREE.BufferGeometry | null = null
@@ -649,7 +670,12 @@ export class StarScene {
         nebulaBaseOpacity,
         routeLine,
         routeGeometry,
-        migration: null
+        migration: null,
+        solidPosition: center.clone(),
+        flatPosition,
+        flatMorph: null,
+        // 打开页面时按立体形态（§5.13 三种状态表：立体星图是打开页面时的形态）
+        currentFlatness: 0
       })
     })
 
@@ -791,6 +817,33 @@ export class StarScene {
    */
   setFocus(categoryId: number | null): void {
     this.focusedCategoryId = categoryId
+  }
+
+  /**
+   * 摊平程度的目标（阶段 4，§5.13）：0 = 立体、1 = 平面。目标变化时开一个 1.2 秒的
+   * easeInOutCubic 变形动画（与迁移同一套）；目标与当前一致（含缓冲带内反复调用）时什么都不做。
+   * 「缩放驱动的形态判定」在 GalaxyView（读 zoomRatio 与开关），场景只吃目标值。
+   */
+  setFlatnessTarget(target: number): void {
+    for (const cluster of this.clusters.values()) {
+      if (cluster.currentFlatness === target) continue
+      cluster.flatMorph = {
+        fromFlatness: cluster.currentFlatness,
+        toFlatness: target,
+        elapsed: 0
+      }
+    }
+  }
+
+  /** 全体星团当前的摊平程度（GalaxyView 读它决定聚焦视角是否俯视） */
+  get flatness(): number {
+    let sum = 0
+    let count = 0
+    for (const cluster of this.clusters.values()) {
+      sum += cluster.currentFlatness
+      count++
+    }
+    return count === 0 ? 0 : sum / count
   }
 
   /**
@@ -969,6 +1022,44 @@ export class StarScene {
         // 微粒终点跟随
         this.routeParticles.setRouteEndpoint(cluster.id, pos)
         if (t >= 1) cluster.migration = null
+      }
+      // 摊平变形（阶段 4）：位置在立体落位与平面落位之间线性插值、轨道面朝向在
+      // 「立体 axis（航线方向）」与「(0,1,0)（轨道面朝上）」之间球面插值——
+      // 星球、轨道环、图标、标注全挂在组下自动跟随。迁移改 solidPosition（数据空间的落位），
+      // 摊平在 solidPosition 与 flatPosition 之间插值——两个动画同时发生时各自推进、天然合成
+      if (cluster.flatMorph) {
+        const fm = cluster.flatMorph
+        fm.elapsed += dt
+        const t = Math.min(fm.elapsed / FORM.morphSeconds, 1)
+        const k = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+        cluster.currentFlatness = fm.fromFlatness + (fm.toFlatness - fm.fromFlatness) * k
+        if (t >= 1) {
+          cluster.currentFlatness = fm.toFlatness
+          cluster.flatMorph = null
+        }
+      }
+      if (cluster.currentFlatness > 0) {
+        const k = cluster.currentFlatness
+        const pos = cluster.group.position
+        // 位置：迁移插值后的组位置（立体口径）与平面落位之间插值。
+        // 组位置此刻可能正被迁移推进（迁移块在上面已写过 pos）——把「立体口径」取为迁移后的 pos
+        // 与 solidPosition 的当前值不一致时以 pos 为准（迁移是数据事实），flatness 只决定形态
+        pos.lerpVectors(cluster.solidPosition, cluster.flatPosition, k)
+        // center 同步（proximity / 标注 / 拾取读它）
+        cluster.center.copy(pos)
+        // 轨道面朝向：立体 axis ↔ (0,1,0)（轨道面朝上）球面插值。
+        // 复用的四元数与轴：tmpVector 存插值出的「当前轴」
+        const axisNow = this.tmpVector.copy(cluster.axis).multiplyScalar(1 - k).add(this.tmpVector2.set(0, 1, 0).multiplyScalar(k)).normalize()
+        cluster.group.quaternion.setFromUnitVectors(this.localUp, axisNow)
+        cluster.inverseQuaternion.copy(cluster.group.quaternion).invert()
+        cluster.axis.copy(axisNow)
+        // 航线细线端点与微粒终点跟随（位置每帧在变）
+        if (cluster.routeGeometry) {
+          const attr = cluster.routeGeometry.getAttribute('position') as THREE.BufferAttribute
+          attr.setXYZ(1, pos.x, pos.y, pos.z)
+          attr.needsUpdate = true
+        }
+        this.routeParticles.setRouteEndpoint(cluster.id, pos)
       }
       cluster.ghostLevel += ((cluster.ghost ? 1 : 0) - cluster.ghostLevel) * 0.12
       const ghostScale = clusterGhostScale(cluster)
@@ -1299,12 +1390,18 @@ export class StarScene {
         THREE.MathUtils.degToRad(CAMERA.focusOffsetDeg)
       )
     )
+    let statePolar = clampPolar(polar)
+    // 摊平（阶段 4，§5.13）：聚焦镜头改为俯视（默认离水平面 60° → 极角 30°），
+    // 不再沿航线方向——轨道面已朝上，沿航线方向看是贴着平面看
+    if (this.flatness > 0.5) {
+      statePolar = clampPolar(THREE.MathUtils.degToRad(90 - FORM.focusElevationDeg))
+    }
     return {
       state: {
         ...overviewStateFor(this.bounds()),
         target: vec3(cluster.center.x, cluster.center.y, cluster.center.z),
         azimuth,
-        polar: clampPolar(polar),
+        polar: statePolar,
         distance: Math.min(Math.max(distance, CAMERA.minDistance), maxDistance)
       },
       clusterId: cluster.id
