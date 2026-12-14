@@ -1234,6 +1234,11 @@ export class StarScene {
 
       // 颜色与光晕过渡
       node.material.color.lerp(this.tmpColor.setHex(visual.color), 0.08)
+      // 聚焦压暗（用户裁定：聚焦时星球亮度直接关闭）：漫反射色也乘压暗系数——
+      // 点光源照上来也是黑的，星球整体成剪影，只有图标与标注可读
+      if (cluster.focusScaleFactor < 1) {
+        node.material.color.multiplyScalar(cluster.focusScaleFactor)
+      }
       node.material.emissive.lerp(this.tmpColor.setHex(visual.emissive), 0.08)
       // 大气边缘光跟着同一个状态色过渡
       node.atmosphereMaterial.uniforms.color.value.copy(node.material.color)
@@ -1319,7 +1324,7 @@ export class StarScene {
           // UNTESTED / CHECKING：待定状态弱光
           lightTarget = NIGHTLIGHTS.pendingOpacity
         }
-        const nightTarget = lightTarget * node.dim
+        const nightTarget = lightTarget * node.dim * cluster.focusScaleFactor
         node.nightLightsMaterial.opacity += (nightTarget - node.nightLightsMaterial.opacity) * 0.1
       }
     }
