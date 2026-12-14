@@ -89,6 +89,15 @@
 
     <!-- 右侧：检测连接 / 编辑模式 / 用户 -->
     <div class="pointer-events-auto flex items-center gap-2">
+      <!-- 星图亮度设置面板（2026-12-14）：齿轮开面板 -->
+      <button
+        class="flex size-10 items-center justify-center rounded-full border border-white/10 bg-[#0a0f1c]/80 text-slate-300 backdrop-blur-md transition-colors hover:border-white/20 hover:text-white"
+        title="星图亮度设置"
+        @click="uiStore.showBrightnessPanel()"
+      >
+        <span class="material-symbols-outlined text-lg">settings</span>
+      </button>
+
       <!-- 手动检测链接连通性 -->
       <button
         class="flex size-10 items-center justify-center rounded-full border border-white/10 bg-[#0a0f1c]/80 text-slate-300 backdrop-blur-md transition-colors hover:border-white/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
