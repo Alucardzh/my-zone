@@ -42,6 +42,7 @@
                   id="username"
                   v-model="formData.username"
                   type="text"
+                  autocomplete="chrome-off"
                   required
                   class="bento-input w-full pl-12 pr-4 py-3.5 rounded-full"
                   placeholder="请输入用户名"
@@ -66,6 +67,7 @@
                   id="password"
                   v-model="formData.password"
                   :type="showPassword ? 'text' : 'password'"
+                  autocomplete="chrome-off"
                   required
                   class="bento-input w-full pl-12 pr-12 py-3.5 rounded-full"
                   placeholder="请输入密码"

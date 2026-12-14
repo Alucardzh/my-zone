@@ -105,7 +105,7 @@
         :disabled="isCheckingConnections"
         @click="handleCheckConnections"
       >
-        <span :class="['material-symbols-outlined text-lg', isCheckingConnections ? 'animate-spin' : '']">refresh</span>
+        <span :class="['material-symbols-outlined text-lg', isCheckingConnections ? 'animate-spin' : '']">network_check</span>
       </button>
 
       <!-- 编辑模式开关 -->
