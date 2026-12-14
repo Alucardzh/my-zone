@@ -1228,7 +1228,7 @@ export class StarScene {
       {
         const cometRadius = migrationRadius ?? ringRadius(node.ring, cluster.spread)
         const angleStep = node.orbitSpeed >= 0 ? -1 : 1
-        const spacing = LAYOUT.planetRadius * 0.55
+        const spacing = LAYOUT.planetRadius * COMET.tailSpacingFactor
         const positions = node.tail.positionAttribute
         const colors = node.tail.colorAttribute
         const headColor = this.tmpColor.copy(node.material.emissive)

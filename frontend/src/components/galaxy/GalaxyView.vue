@@ -1395,8 +1395,7 @@ let cruising = false
 // 进入巡航时保存的视角与形态目标（退出时恢复）
 let savedCameraState: CameraState | null = null
 let savedFlatnessTarget: number | null = null
-// 巡航环绕的角速度（弧度/秒）：FORM.cruiseSpeedDegPerSec
-const cruiseSpeedRadPerSec = (FORM.cruiseSpeedDegPerSec * Math.PI) / 180
+// 巡航环绕的角速度（弧度/秒）：每帧从 FORM 读（亮度面板的「巡航速度」滑杆运行时覆盖 FORM）
 // 形态的当前目标（滞后判定用）：0 = 立体，1 = 平面
 let flatnessTarget = 0
 // 巡航恢复的飞行（退出时 1 秒飞回保存视角）
@@ -1477,7 +1476,7 @@ const updateCruise = () => {
   }
   // 巡航中：全景环绕（恒定角速度；直接推目标方位角——rig.orbit 是像素口径且会记流水算余势，
   // 巡航的匀速环绕不该带余势）
-  rig.cruiseSpin(cruiseSpeedRadPerSec)
+  rig.cruiseSpin((FORM.cruiseSpeedDegPerSec * Math.PI) / 180)
 }
 
 // ============ 排名迁移（阶段 3，设计 §5.7） ============

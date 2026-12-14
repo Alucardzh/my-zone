@@ -16,7 +16,7 @@ export const MIGRATION = {
 // 科技感加强（阶段 5，设计 §5.9 加强项 6–10）
 // 彗尾轨道：星球身后渐隐光尾；聚焦时整圈轨道线保留极淡不透明度（可读性优先）
 export const COMET = {
-  tailLengthPx: 34, // 彗尾长度（星球屏幕半径的倍数换算前的基础值，按渲染半径缩放）
+  tailSpacingFactor: 0.55, // 彗尾点间距 = 星球半径 × 该系数（亮度面板的「彗尾长度」滑杆运行时覆盖）
   tailPoints: 12, // 彗尾的点数
   tailOpacity: 0.55, // 彗尾头部的基准不透明度（沿尾部衰减）
   focusedOrbitOpacity: 0.08, // 聚焦星团时整圈轨道线保留的极淡不透明度

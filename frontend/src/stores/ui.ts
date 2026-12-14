@@ -2,14 +2,20 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useWebsitesStore } from './websites'
-import { RENDER } from '@/components/galaxy/settings'
+import { COMET, FORM, RENDER } from '@/components/galaxy/settings'
 import type { SearchResult } from '@/components/galaxy/core/search'
 
-/** 亮度面板的三个滑杆值（聚焦辉光 / 星团核心亮度 / 星球亮度），均为 0–1 的比例 */
+/** 亮度与行为面板的滑杆值：三亮度为 0–1 比例，三项行为带各自单位 */
 export interface Brightness {
   focusBloom: number
   coreGlow: number
   planetGlow: number
+  /** 巡航环绕角速度（度/秒） */
+  cruiseSpeed: number
+  /** 彗尾点间距系数（彗尾长度 = 星球半径 × 该系数 × 点数） */
+  cometTail: number
+  /** 进入闲置巡航的等待时长（秒） */
+  idleSeconds: number
 }
 
 // 快速定位锁定的星球（设计 §5.8）：planetId / clusterId 供场景定位目标，name / host 给瞄准框文字。
@@ -44,16 +50,19 @@ export const useUIStore = defineStore('ui', () => {
   // 持久化到 localStorage（键 starmapBrightness）；加载时逐字段校验，越界 / 缺失回退默认。
   // setBrightness 会立即把值写进 settings.ts 的 RENDER 对应字段——GalaxyView 的聚焦调光
   // 链路读 RENDER.*，运行时改字段即全局生效（settings.ts 里的值只是出厂默认）
-  const BRIGHTNESS_DEFAULT = { focusBloom: 0.1, coreGlow: 0.3, planetGlow: 0 }
-  const BRIGHTNESS_LIMITS = {
+  const BRIGHTNESS_DEFAULT: Brightness = { focusBloom: 0.1, coreGlow: 0.3, planetGlow: 0, cruiseSpeed: 0.15, cometTail: 0.55, idleSeconds: 60 }
+  const BRIGHTNESS_LIMITS: Record<keyof Brightness, { min: number; max: number }> = {
     focusBloom: { min: 0, max: 0.9 },
     coreGlow: { min: 0, max: 1 },
-    planetGlow: { min: 0, max: 1 }
+    planetGlow: { min: 0, max: 1 },
+    cruiseSpeed: { min: 0.05, max: 3 },
+    cometTail: { min: 0.2, max: 1.5 },
+    idleSeconds: { min: 15, max: 300 }
   }
   const BRIGHTNESS_KEY = 'starmapBrightness'
 
   // 从 localStorage 读回（越界 / 缺失 / 坏 JSON 逐字段回退默认）
-  const loadBrightness = (): { focusBloom: number; coreGlow: number; planetGlow: number } => {
+  const loadBrightness = (): Brightness => {
     const result = { ...BRIGHTNESS_DEFAULT }
     try {
       const raw = localStorage.getItem(BRIGHTNESS_KEY)
@@ -79,6 +88,10 @@ export const useUIStore = defineStore('ui', () => {
     RENDER.focusBloomStrength = brightness.value.focusBloom
     RENDER.coreFocusScale = brightness.value.coreGlow
     RENDER.planetFocusScale = brightness.value.planetGlow
+    // 行为三项：FORM 是模块级对象，运行时改字段即全局生效（GalaxyView 每帧读 FORM）
+    FORM.cruiseSpeedDegPerSec = brightness.value.cruiseSpeed
+    FORM.idleSeconds = brightness.value.idleSeconds
+    COMET.tailSpacingFactor = brightness.value.cometTail
   }
 
   // 合并写回 + 应用（面板滑杆 @input 直接调）
