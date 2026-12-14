@@ -1515,16 +1515,23 @@ export class StarScene {
         THREE.MathUtils.degToRad(CAMERA.focusOffsetDeg)
       )
     )
+    // 目标点与轴按「目标形态」取（用户反馈：点击星团时摊平和聚焦同时开始——镜头若按
+    // 立体位置定位，星团滑到平面上后镜头就聚焦到了空位）：
+    // - 摊平目标为 1（或已摊平过半）：目标点取平面落位，轴取 (0,1,0)，镜头俯视
+    //   （§5.13：离水平面 60° → 极角 30°），方位角保持原值（平面里环绕方向不变）
+    // - 否则（立体）：目标点取星团中心，轴取航线方向，极角沿聚焦视角
+    const targetFlatness = cluster.flatMorph ? cluster.flatMorph.toFlatness : cluster.currentFlatness
+    const flatAim = targetFlatness > 0.5 || (cluster.flatMorph === null && cluster.currentFlatness > 0.5)
     let statePolar = clampPolar(polar)
-    // 摊平（阶段 4，§5.13）：聚焦镜头改为俯视（默认离水平面 60° → 极角 30°），
-    // 不再沿航线方向——轨道面已朝上，沿航线方向看是贴着平面看
-    if (this.flatness > 0.5) {
+    let stateTarget = vec3(cluster.center.x, cluster.center.y, cluster.center.z)
+    if (flatAim) {
       statePolar = clampPolar(THREE.MathUtils.degToRad(90 - FORM.focusElevationDeg))
+      stateTarget = vec3(cluster.flatPosition.x, cluster.flatPosition.y, cluster.flatPosition.z)
     }
     return {
       state: {
         ...overviewStateFor(this.bounds()),
-        target: vec3(cluster.center.x, cluster.center.y, cluster.center.z),
+        target: stateTarget,
         azimuth,
         polar: statePolar,
         distance: Math.min(Math.max(distance, CAMERA.minDistance), maxDistance)

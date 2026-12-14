@@ -79,7 +79,7 @@ describe('flatPositions', () => {
     expect(FORM.solidAboveZoom).toBe(0.75)
     expect(FORM.morphSeconds).toBe(1.2)
     expect(FORM.idleSeconds).toBe(60)
-    expect(FORM.cruiseSpeedDegPerSec).toBe(0.3) // 用户 2026-12-14 定：原 1°/s 的 30%
+    expect(FORM.cruiseSpeedDegPerSec).toBe(0.15) // 用户 2026-12-14：0.3 再减半
     expect(FORM.focusElevationDeg).toBe(60)
     expect(FORM.recoverSeconds).toBe(1.0)
   })
