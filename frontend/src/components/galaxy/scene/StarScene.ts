@@ -1019,7 +1019,9 @@ export class StarScene {
     // 点光源强度跟着聚焦调光压（用户反馈：星球还亮——漫反射已压黑但高光与环境反射
     // 仍可见；光源强度是总开关）。聚焦时压到 0，非聚焦恢复
     if (this.starLight) {
-      this.starLight.intensity = RENDER.starLightIntensity * (1 - this.focusDim)
+      // 聚焦时光强减半（用户 2026-12-14）：星球剪影靠材质压黑保证（emissive/color 已 ×0），
+      // 光源只减半以保住非聚焦星团的基础照明
+      this.starLight.intensity = RENDER.starLightIntensity * (1 - 0.5 * this.focusDim)
     }
 
     const aspect = this.width / this.height
