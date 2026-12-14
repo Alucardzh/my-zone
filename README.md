@@ -141,7 +141,8 @@ npm run dev
 ```bash
 # 数据库配置（SQLite）
 POSTGRES_SQLITE_DB_PATH=/app/db_data/my_navi.sqlite3  # SQLite 数据库文件路径（容器内路径；对应宿主机的 backend/db_data/）
-# 说明：环境变量名里的 POSTGRES_ 前缀是为兼容保留的
+# 说明：环境变量名里的 POSTGRES_ 前缀是历史遗留（从 PostgreSQL 方案迁移时保留），
+# 现在只剩这一个带前缀的变量；其余 PostgreSQL 环境变量已全部移除
 
 # 应用配置
 JWT_SECRET_KEY=your-secret-key     # JWT 密钥

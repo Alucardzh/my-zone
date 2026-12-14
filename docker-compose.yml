@@ -8,6 +8,9 @@ services:
     restart: always
     env_file:
       - .env
+    environment:
+      # 显式指到挂载进来的数据库（与 .env 的 POSTGRES_SQLITE_DB_PATH 同值或按需覆盖）
+      - POSTGRES_SQLITE_DB_PATH=/app/db_data/my_navi.sqlite3
     ports:
       - "${WEB_PORT:-80}:80"
     volumes:
@@ -20,7 +23,8 @@ services:
     networks:
       - mynavi-network
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+      # 镜像里装的是 curl（Dockerfile apt 列表），wget 不存在——探针用 curl
+      test: ["CMD", "curl", "--quiet", "--fail", "http://localhost/health"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -44,7 +48,7 @@ services:
   #     - mynavi-network
   #   command: ["nginx", "-g", "daemon off;"]
   #   healthcheck:
-  #     test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/health"]
+  #     test: ["CMD", "curl", "--quiet", "--fail", "http://localhost/health"]
   #     interval: 30s
   #     timeout: 10s
   #     retries: 3
