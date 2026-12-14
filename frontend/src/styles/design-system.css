@@ -257,7 +257,12 @@
   -webkit-text-fill-color: var(--text-strong);
   -webkit-transition: background-color 99999s ease-in-out 0s;
   caret-color: var(--text-strong);
+  /* 兜底（用户新版 Chrome 上过渡延迟方案失效时）：inset 阴影画在自动填充白底之上，
+     直接盖成深色——box-shadow 层级高于 background，任何浏览器绘制都盖不过它 */
+  box-shadow: inset 0 0 0 1000px #0a0f1c;
 }
+
+/* 非 autofill 状态下不套 inset 阴影（正常聚焦环要在 bento-input:focus 里生效） */
 
 .bento-input:focus {
   outline: none;
