@@ -246,6 +246,19 @@
   color: var(--text-muted);
 }
 
+/* Chrome / Edge 的凭据自动填充会给输入框强制白色背景（不走 :-webkit-autofill 匹配、
+   !important 也盖不过），深色主题下变成白底白字——文字看起来「很淡」。
+   过渡延迟方案是 WebKit 的官方建议：把自动填充背景的切换延迟拉长到不可见，
+   再用 text-fill-color 钉住文字色。 */
+.bento-input:-webkit-autofill,
+.bento-input:-webkit-autofill:hover,
+.bento-input:-webkit-autofill:focus,
+.bento-input:-webkit-autofill:active {
+  -webkit-text-fill-color: var(--text-strong);
+  -webkit-transition: background-color 99999s ease-in-out 0s;
+  caret-color: var(--text-strong);
+}
+
 .bento-input:focus {
   outline: none;
   border-color: var(--primary-500);
