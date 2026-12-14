@@ -140,7 +140,7 @@ npm run dev
 
 ```bash
 # 数据库配置（SQLite）
-POSTGRES_SQLITE_DB_PATH=/app/db_data/my_navi.sqlite3  # SQLite 数据库文件路径（容器内路径；对应宿主机的 backend/db_data/）
+DB_PATH=/app/db_data/my_navi.sqlite3               # SQLite 数据库文件路径（容器内路径；对应宿主机的 backend/db_data/）
 # 说明：环境变量名里的 POSTGRES_ 前缀是历史遗留（从 PostgreSQL 方案迁移时保留），
 # 现在只剩这一个带前缀的变量；其余 PostgreSQL 环境变量已全部移除
 
@@ -281,7 +281,7 @@ proxies:
 - **应用自带的「导出收藏 / 导入收藏」**：在旧部署里导出，到新部署里导入。不带账号，图标会重新下载。
 - **迁移脚本 `backend/scripts/migrate_from_postgres.py`**：直接读旧库，把 `users`、`categories`、`websites` 三张表并入 SQLite，带账号与密码，保留顺序与时间；登录状态不迁移，迁移后重新登录。默认只演练，加 `--apply` 才写，写之前自动备份。它是并入而不是覆盖：同名账号、同名分类、同 URL 的网站以 SQLite 里已有的为准。
 
-目标库必须是新版后端启动过一次的库。脚本按这个顺序找它：`--sqlite` 指定的路径 → 环境变量 `POSTGRES_SQLITE_DB_PATH` → 当前目录下的 `db_data/my_navi.sqlite3`。脚本读的是进程的环境变量，不读 `.env`，`uv run` 也不会替它加载 `.env`：所以只在 `.env` 里改过这个变量的话，在本机的 `backend/` 下运行时仍然要带 `--sqlite`，或者先在 shell 里 `export` 它。下面的命令都在 `backend/` 下执行，`<…>` 换成自己的值。
+目标库必须是新版后端启动过一次的库。脚本按这个顺序找它：`--sqlite` 指定的路径 → 环境变量 `DB_PATH` → 当前目录下的 `db_data/my_navi.sqlite3`。脚本读的是进程的环境变量，不读 `.env`，`uv run` 也不会替它加载 `.env`：所以只在 `.env` 里改过这个变量的话，在本机的 `backend/` 下运行时仍然要带 `--sqlite`，或者先在 shell 里 `export` 它。下面的命令都在 `backend/` 下执行，`<…>` 换成自己的值。
 
 **1. 连到旧库**（三选一，目的是拿到一个 DSN。用户名、库名、密码就是旧 `.env` 里的 `POSTGRES_USER`、`POSTGRES_DB`、`POSTGRES_PASSWORD`）
 
@@ -331,7 +331,7 @@ proxies:
   rm "$DSN_FILE"
   ```
 
-  编排文件里的 `env_file` 会把 `.env` 里的变量带进容器环境，`POSTGRES_SQLITE_DB_PATH` 在这里自动生效，不用另外传。如果提示找不到 `/root/.venv/bin/python`，说明这个镜像不是用仓库的 Dockerfile 构建的，改用前两种做法。
+  编排文件里的 `env_file` 会把 `.env` 里的变量带进容器环境，`DB_PATH` 在这里自动生效，不用另外传。如果提示找不到 `/root/.venv/bin/python`，说明这个镜像不是用仓库的 Dockerfile 构建的，改用前两种做法。
 
 三种做法都要求旧的 PostgreSQL 能连得上：旧部署还在运行，或者用原来的数据目录 `depends/pgdata/` 重新启动。重新启动用一次性容器：镜像、环境变量、数据目录与网络别名都照旧编排来（在编排文件所在的目录执行，`<…>` 换成旧 `.env` 里的值；数据库容器 `mynavi-db` 还在、只是停了的话直接 `docker start mynavi-db`，不用重建）：
 

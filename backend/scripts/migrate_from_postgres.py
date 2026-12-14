@@ -20,7 +20,7 @@ DSN 也可以放在环境变量 MYNAVI_PG_DSN 里（推荐：密码不出现在�
   没有 → 插入，category_id、owner_id 换成映射后的 id。
 
 这里不 import app.config：它导入时会读 /root/.env，普通用户读不到会抛 PermissionError。
-时区按项目约定直接写在下面；目标库路径依次取 --sqlite、环境变量 POSTGRES_SQLITE_DB_PATH、
+时区按项目约定直接写在下面；目标库路径依次取 --sqlite、环境变量 DB_PATH、
 ./db_data/my_navi.sqlite3（只读进程环境，不读 .env 文件），目标库用标准库 sqlite3 读写。
 """
 
@@ -57,7 +57,7 @@ BACKUP_PREFIX = "before_pg_migration"
 # 源库 DSN 的环境变量名
 DSN_ENV = "MYNAVI_PG_DSN"
 # 目标库路径的环境变量名：与应用的 DatabaseSettings.sqlite_db_path 同名（它的 env_prefix 是 postgres_）
-SQLITE_PATH_ENV = "POSTGRES_SQLITE_DB_PATH"
+SQLITE_PATH_ENV = "DB_PATH"
 # 目标库被别的连接占着时最多等多少秒。应用的写事务都是毫秒级的，等不了太久就说明是别的情况，报错让人处理
 SQLITE_TIMEOUT_SECONDS = 10
 
@@ -647,7 +647,7 @@ def resolve_dsn(cli_dsn: str | None) -> str:
 
 
 def resolve_sqlite_path(cli_path: str | None) -> str:
-    """目标库路径：--sqlite 优先，其次环境变量 POSTGRES_SQLITE_DB_PATH，都没给用项目默认路径
+    """目标库路径：--sqlite 优先，其次环境变量 DB_PATH，都没给用项目默认路径
 
     环境变量只从进程环境里读，空串按没给处理。这个脚本不读 .env 文件，uv run 也不会替它加载。
     """

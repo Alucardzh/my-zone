@@ -17,7 +17,7 @@ __all__ = [
 from typing import Optional, List, Dict
 from functools import lru_cache
 from pydantic_settings import BaseSettings
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 
 ENV_FILE = "/root/.env"
 
