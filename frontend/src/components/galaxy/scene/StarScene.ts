@@ -346,6 +346,8 @@ export class StarScene {
     nightLightsTexture: null as THREE.Texture | null
   }
 
+  // 主星点光源（阶段 5 后用户反馈）：聚焦时强度接入 focusDim 压暗
+  private starLight: THREE.PointLight | null = null
   private readonly loader = new THREE.TextureLoader()
   // 拖星球时从镜头过指针发一条射线，与拖拽平面求交
   private readonly raycaster = new THREE.Raycaster()
@@ -427,7 +429,10 @@ export class StarScene {
     // 点光源不随距离衰减（decay = 0）：three r155 之后点光源的强度是物理单位，默认按距离的平方衰减——
     // 星图的尺度是几十上百个单位，那样星球几乎照不亮，远近星团还悬殊
     this.world.add(new THREE.AmbientLight(RENDER.ambientColor, RENDER.ambientIntensity))
-    this.world.add(new THREE.PointLight(RENDER.homeStarColor, RENDER.starLightIntensity, 0, 0))
+    // 点光源存引用：聚焦时把光强也压暗（用户反馈：聚焦后星球还是亮——漫反射材质
+    // 即使压黑，standard 材质在高光/环境反射下仍有可见度，光源强度才是总开关）
+    this.starLight = new THREE.PointLight(RENDER.homeStarColor, RENDER.starLightIntensity, 0, 0)
+    this.world.add(this.starLight)
 
     this.shared.haloTexture = createHaloTexture()
     this.shared.planetTexture = createPlanetTexture()
@@ -1011,6 +1016,11 @@ export class StarScene {
       this.homeStarMaterial.color.copy(this.homeStarColor).multiplyScalar(scale)
       this.homeStarHaloMaterial.opacity = RENDER.homeStarHaloOpacity * scale
     }
+    // 点光源强度跟着聚焦调光压（用户反馈：星球还亮——漫反射已压黑但高光与环境反射
+    // 仍可见；光源强度是总开关）。聚焦时压到 0，非聚焦恢复
+    if (this.starLight) {
+      this.starLight.intensity = RENDER.starLightIntensity * (1 - this.focusDim)
+    }
 
     const aspect = this.width / this.height
 
@@ -1242,6 +1252,8 @@ export class StarScene {
       node.material.emissive.lerp(this.tmpColor.setHex(visual.emissive), 0.08)
       // 大气边缘光跟着同一个状态色过渡
       node.atmosphereMaterial.uniforms.color.value.copy(node.material.color)
+      // 大气边缘光也按聚焦压暗（星球循环里漏了它——聚焦时边缘光环还亮着）
+      node.atmosphereMaterial.uniforms.opacity.value = 1 * cluster.focusScaleFactor
 
       let emissiveTarget = visual.emissiveIntensity
       let scaleTarget = visual.scale
