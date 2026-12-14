@@ -1,0 +1,101 @@
+<template>
+  <!-- 星图亮度设置面板（2026-12-14）：居中模态卡片，三条水平滑杆实时生效。
+    Teleport 到 body：不受星图画布 / 侧边栏的层叠上下文影响，点遮罩关闭 -->
+  <Teleport to="body">
+    <div
+      v-if="uiStore.brightnessPanelVisible"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm"
+      @click.self="uiStore.hideBrightnessPanel()"
+    >
+      <div
+        class="w-full max-w-md rounded-2xl border border-white/10 bg-[#0a0f1c]/95 p-6 shadow-2xl backdrop-blur-xl"
+        @click.stop
+      >
+        <!-- 标题栏 + 关闭 -->
+        <div class="mb-5 flex items-center justify-between">
+          <h2 class="flex items-center gap-2 text-sm font-semibold text-white">
+            <span class="material-symbols-outlined text-lg">tune</span>
+            星图亮度
+          </h2>
+          <button
+            class="flex size-8 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+            title="关闭"
+            @click="uiStore.hideBrightnessPanel()"
+          >
+            <span class="material-symbols-outlined text-lg">close</span>
+          </button>
+        </div>
+
+        <!-- 三条滑杆 -->
+        <div class="space-y-5">
+          <label v-for="slider in sliders" :key="slider.key" class="block">
+            <span class="mb-2 flex items-center justify-between text-sm text-slate-300">
+              <span>{{ slider.label }}</span>
+              <span class="font-mono text-xs text-slate-500">{{ uiStore.brightness[slider.key].toFixed(2) }}</span>
+            </span>
+            <input
+              type="range"
+              :min="slider.min"
+              :max="slider.max"
+              step="0.01"
+              :value="uiStore.brightness[slider.key]"
+              class="w-full accent-primary-400"
+              :title="slider.hint"
+              @input="uiStore.setBrightness({ [slider.key]: Number(($event.target as HTMLInputElement).value) })"
+            />
+            <span class="mt-1 block text-[11px] text-slate-500">{{ slider.hint }}</span>
+          </label>
+        </div>
+
+        <!-- 说明 -->
+        <p class="mt-5 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-slate-500">
+          这三个值控制<strong class="text-slate-400">聚焦星团时</strong>的观感：星球与光晕的压暗程度、
+          聚焦画面里的辉光强度。拖动立即生效并自动保存；全景下的观感不受影响。
+        </p>
+      </div>
+    </div>
+  </Teleport>
+</template>
+
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted } from 'vue'
+import { useUIStore } from '@/stores/ui'
+import type { Brightness } from '@/stores/ui'
+
+const uiStore = useUIStore()
+
+/** 三条滑杆的定义：键、标签、范围与提示（min / max 之外还传给 range 的 step 统一 0.01） */
+const sliders: Array<{ key: keyof Brightness; label: string; min: number; max: number; hint: string }> = [
+  {
+    key: 'focusBloom',
+    label: '聚焦辉光',
+    min: 0,
+    max: 0.9,
+    hint: '聚焦星团时的辉光强度（低 = 画面更干净）'
+  },
+  {
+    key: 'coreGlow',
+    label: '星团核心亮度',
+    min: 0,
+    max: 1,
+    hint: '聚焦星团中央核心的剩余亮度'
+  },
+  {
+    key: 'planetGlow',
+    label: '星球亮度',
+    min: 0,
+    max: 1,
+    hint: '聚焦时星球的剩余亮度（0 = 剪影，只留图标）'
+  }
+]
+
+/** Esc 关闭：面板开着时拦截星图的 Esc（退出聚焦），只关面板 */
+const onWindowKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape' && uiStore.brightnessPanelVisible) {
+    event.stopPropagation()
+    uiStore.hideBrightnessPanel()
+  }
+}
+onMounted(() => window.addEventListener('keydown', onWindowKeydown, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown, true))
+</script>

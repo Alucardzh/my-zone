@@ -120,7 +120,9 @@
         <span class="size-2 animate-pulse rounded-full bg-amber-400"></span>检测中
       </span>
     </div>
-  </div>
+      <!-- 亮度设置面板（齿轮打开）：Teleport 到 body，独立于画布 -->
+  <BrightnessPanel />
+</div>
 </template>
 
 <script setup lang="ts">
@@ -131,6 +133,7 @@ import { useToastStore } from '@/stores/toast'
 import { ConnectionStatus, type Category, type Website } from '@/types'
 import ContextMenu, { type ContextMenuItem } from '@/components/common/ContextMenu.vue'
 import { accentForCategory } from './accents'
+import BrightnessPanel from './BrightnessPanel.vue'
 import { parseHeatAt } from './core/heat'
 import { resolveMigrations, type MigrationCategory, type ResolvedMigration } from './core/migrationPipeline'
 import { shouldEnterCruise, type CruiseBlockers } from './core/cruise'
@@ -949,6 +952,8 @@ const onDoubleClick = (event: MouseEvent) => {
 // 否则正在聚焦某个星团 → 飞回全景
 const onKeyDown = (event: KeyboardEvent) => {
   markInput()
+  // 亮度面板开着时 Esc 归面板（关面板），星图的「退出聚焦」不响应
+  if (uiStore.brightnessPanelVisible) return
   if (event.key !== 'Escape') return
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'))) return
@@ -1408,7 +1413,7 @@ const cruiseBlockers = (): CruiseBlockers => ({
   editMode: uiStore.isEditMode,
   hasSearchQuery: websitesStore.searchQuery.trim() !== '',
   hasLockedPlanet: uiStore.lockedPlanet !== null,
-  menuOpen: menu.value.visible,
+  menuOpen: menu.value.visible || uiStore.brightnessPanelVisible,
   pointersDown: activePointers.size > 0
 })
 
