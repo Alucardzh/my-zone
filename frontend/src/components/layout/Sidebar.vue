@@ -105,31 +105,8 @@
         </div>
       </nav>
 
-      <!-- 底部：添加分类 + 「星图始终三维」开关（阶段 4，设计 §5.13——摆放位置由实现者定，放侧边栏底部） -->
+      <!-- 底部：添加分类 -->
       <div class="flex-shrink-0 border-t border-white/10 p-3">
-        <button
-          class="mb-2 flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/10"
-          :title="uiStore.always3D ? '星图始终三维：已开启（拉近不会摊平）' : '星图自适应：拉近会摊平成平面'"
-          @click="uiStore.toggleAlways3D()"
-        >
-          <span class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-lg">{{ uiStore.always3D ? '3d_rotation' : 'view_in_ar' }}</span>
-            <span>星图始终三维</span>
-          </span>
-          <span
-            :class="[
-              'relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors',
-              uiStore.always3D ? 'bg-primary-500' : 'bg-white/20'
-            ]"
-          >
-            <span
-              :class="[
-                'inline-block size-3.5 transform rounded-full bg-white transition-transform',
-                uiStore.always3D ? 'translate-x-5' : 'translate-x-1'
-              ]"
-            />
-          </span>
-        </button>
         <button
           class="flex w-full items-center justify-center gap-2 rounded-xl bg-white/10 px-3 py-2.5 text-sm font-medium text-white transition-colors hover:bg-white/20"
           @click="handleAddCategory"

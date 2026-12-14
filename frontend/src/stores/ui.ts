@@ -22,12 +22,13 @@ export const useUIStore = defineStore('ui', () => {
   // 侧边栏触发「添加分类」对话框的请求计数
   const addCategoryRequest = ref(0)
 
-  // 「星图始终三维」开关（阶段 4，设计 §5.13）：打开则从不摊平，闲置巡航照常。
-  // 存本地存储；默认关闭（默认自适应）
-  const always3D = ref(localStorage.getItem('starmapAlways3D') === 'true')
+  // 「星图始终三维」（阶段 4，设计 §5.13）：用户 2026-12-14 裁定——始终开启、删除开关、
+  // 不开放给用户选择（平面状态的本意是减少开销，实际观感上无所谓平面状态）。
+  // 摊平机制（flatness / flatPosition）保留在场景里但不触发；闲置巡航照常
+  const always3D = ref(true)
   const toggleAlways3D = () => {
-    always3D.value = !always3D.value
-    localStorage.setItem('starmapAlways3D', String(always3D.value))
+    // 开关已删除：保留动作避免引用点崩（无调用方），直接把状态钉在 true
+    always3D.value = true
   }
 
   // 快速定位锁定的星球；null 表示没有锁定（瞄准框不显示、星球公转不冻结）
