@@ -47,11 +47,19 @@
           </label>
         </div>
 
-        <!-- 说明 -->
-        <p class="mt-5 border-t border-white/10 pt-3 text-[11px] leading-relaxed text-slate-500">
-          这三个值控制<strong class="text-slate-400">聚焦星团时</strong>的观感：星球与光晕的压暗程度、
-          聚焦画面里的辉光强度。拖动立即生效并自动保存；全景下的观感不受影响。
-        </p>
+        <!-- 说明 + 恢复默认 -->
+        <div class="mt-5 flex items-end justify-between gap-3 border-t border-white/10 pt-3">
+          <p class="text-[11px] leading-relaxed text-slate-500">
+            拖动立即生效并自动保存（localStorage）。全部恢复出厂值用右边按钮。
+          </p>
+          <button
+            class="flex-shrink-0 rounded-full border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/20 hover:text-white"
+            title="把全部滑杆恢复到出厂默认值"
+            @click="uiStore.resetBrightness()"
+          >
+            恢复默认
+          </button>
+        </div>
       </div>
     </div>
   </Teleport>

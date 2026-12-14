@@ -105,6 +105,14 @@ export const useUIStore = defineStore('ui', () => {
   const brightnessPanelVisible = ref(false)
   const showBrightnessPanel = () => { brightnessPanelVisible.value = true }
   const hideBrightnessPanel = () => { brightnessPanelVisible.value = false }
+
+  /** 恢复默认亮度与行为（面板的「恢复默认」按钮）：清 localStorage 并重设 RENDER / FORM */
+  const resetBrightness = (): void => {
+    brightness.value = { ...BRIGHTNESS_DEFAULT }
+    localStorage.removeItem(BRIGHTNESS_KEY)
+    applyBrightness()
+  }
+
   // store 初始化即应用一次：刷新页面后面板值（localStorage）直接生效，不等用户开面板
   applyBrightness()
 
@@ -221,6 +229,7 @@ export const useUIStore = defineStore('ui', () => {
     toggleAlways3D,
     brightness,
     setBrightness,
+    resetBrightness,
     brightnessPanelVisible,
     showBrightnessPanel,
     hideBrightnessPanel,
