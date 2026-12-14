@@ -1023,9 +1023,10 @@ export class StarScene {
       // 光源只减半以保住非聚焦星团的基础照明
       this.starLight.intensity = RENDER.starLightIntensity * (1 - 0.5 * this.focusDim)
     }
-    // 辉光强度聚焦时减半（用户反馈：星球亮度「没有任何变化」——残余亮度被 bloom 再晕开一圈，
-    // 是「压了没用」观感的主要来源；bloom 是全屏后期，压材质拦不住它对高亮像素的二次放大）
-    this.post.setBloomStrength(RENDER.bloomStrength * (1 - 0.5 * this.focusDim))
+    // 辉光强度聚焦时压到 0.1（用户 2026-12-14 定：减半后「好多了但还是亮」，再压到 0.1）。
+    // 随 focusDim 从基准 0.9 平滑滑到 0.1——bloom 是全屏后期，材质压黑拦不住它对
+    // 残余高亮像素（主星、核心、图标）的二次放大，强度才是它的总开关
+    this.post.setBloomStrength(RENDER.bloomStrength + (0.1 - RENDER.bloomStrength) * this.focusDim)
 
     const aspect = this.width / this.height
 
