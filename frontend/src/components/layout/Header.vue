@@ -105,7 +105,9 @@
         :disabled="isCheckingConnections"
         @click="handleCheckConnections"
       >
-        <span :class="['material-symbols-outlined text-lg', isCheckingConnections ? 'animate-spin' : '']">network_check</span>
+        <span
+          :class="['material-symbols-outlined text-lg', statusIconClass]"
+        >network_check</span>
       </button>
 
       <!-- 编辑模式开关 -->
@@ -511,6 +513,26 @@ useClickOutside(userMenuRef, () => {
 // 手动检测所有星球的连通性
 const isCheckingConnections = computed(() => websitesStore.isCheckingConnections)
 const checkProgress = computed(() => websitesStore.checkProgress)
+
+/**
+ * 连通性按钮的颜色状态（2026-12-14 用户设计）：
+ * - 检测中：红白绿三色循环闪烁（不旋转）
+ * - 未检测过（从没测过 / 上轮没测完）：白色
+ * - 测完且全部可连接：绿色常显
+ * - 测完但有不可连接的：红色常显
+ */
+const statusIconClass = computed(() => {
+  if (isCheckingConnections.value) return 'conn-checking'
+  // 本轮结果：以所有星球的检测状态为准
+  const sites = websitesStore.websites
+  if (sites.length === 0) return 'conn-idle'
+  const statuses = sites.map(site => site.connectionStatus?.urlStatus ?? ConnectionStatus.UNTESTED)
+  if (statuses.every(status => status === ConnectionStatus.UNTESTED)) return 'conn-idle' // 全未测
+  if (statuses.every(status => status === ConnectionStatus.AVAILABLE || status === ConnectionStatus.BACKUP_AVAILABLE)) return 'conn-ok'
+  if (statuses.includes(ConnectionStatus.UNAVAILABLE)) return 'conn-fail'
+  // 有部分未测 / 检测中的混合态：按白色处理
+  return 'conn-idle'
+})
 
 const handleCheckConnections = async () => {
   if (isCheckingConnections.value) return
