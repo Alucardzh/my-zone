@@ -13,6 +13,8 @@ import { RENDER } from '../settings'
 export interface PostProcessing {
   /** 把场景渲染到屏幕（辉光与色调映射都在里面） */
   render(): void
+  /** 辉光强度（用户调聚焦压暗用：聚焦时 bloom 减半，否则残余亮度被 bloom 再晕开一圈） */
+  setBloomStrength(strength: number): void
   /** 画布尺寸变了（CSS 像素）：连同渲染器当前的像素比一起同步给后期链路 */
   setSize(width: number, height: number): void
   /** 释放渲染目标与各个通道占的显卡资源 */
@@ -72,6 +74,9 @@ export const createPostProcessing = (
 
   return {
     render: () => composer.render(),
+    setBloomStrength: (strength: number) => {
+      bloomPass.strength = strength
+    },
     setSize,
     dispose: () => {
       bloomPass.dispose()
