@@ -11,7 +11,9 @@ RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.li
 # 设置Pypi源，注释采用官方默认，一般很慢，需要自行修改Pypi的源
 ARG PYPI=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple
 
-RUN apt update && apt install curl procps nginx dos2unix -y && \
+# curl 给 compose 健康检查用；procps 给 gunicorn 信号处理用（2026-12-14：去 nginx，
+# 前端静态由宿主机 Caddy 直接服务）
+RUN apt update && apt install curl procps dos2unix -y && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY .env /root/.env
 # uv 版本与本地生成 uv.lock 的版本保持一致（本地 uv 0.9.11）。
@@ -50,10 +52,9 @@ COPY ./depends/backend/docker-entrypoint.d/start_app.sh /docker-entrypoint.d/sta
 
 RUN dos2unix /docker-entrypoint.sh /docker-entrypoint.d/*.sh 2>/dev/null || true && \
     chmod +x /docker-entrypoint.sh /docker-entrypoint.d/*.sh
-EXPOSE 80
+# 8000 = gunicorn 监听端口（宿主机 Caddy 反代 /api 到这里）
+EXPOSE 8000
 
-# 若注释了代理设置，此行需要注释
-RUN sed -i 's/^user www-data;/user root;/' /etc/nginx/nginx.conf
 
 # 启动命令
 ENTRYPOINT [ "/docker-entrypoint.sh" ]
