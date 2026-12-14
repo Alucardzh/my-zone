@@ -442,6 +442,13 @@ const rebuild = () => {
   // 摊平目标重设（阶段 4）：重建把每个星团的 currentFlatness 归 0（节点字面量），
   // 此刻的形态目标是平面的话，不重设就停在了立体——按 flatnessTarget 补一次（目标没变时 no-op）
   scene.setFlatnessTarget(flatnessTarget)
+
+  // 排队中的迁移作废（阶段 3 修复）：pendingMigration 的目标位置是按「删除 / 增删之前的
+  // 布局」算的，重建已经按新布局排好了节点——把旧批次套到新节点上会把星团拖到旧布局的
+  // 位置（实测：删除 Tailscale 星团后点 DEV 定位飞错位置）。快照已在上面刷新，新的迁移
+  // 由下一次热度变化重新计算
+  pendingMigration = null
+  window.clearTimeout(migrationIdleTimer)
 }
 
 // ============ 动画循环 ============

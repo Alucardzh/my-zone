@@ -288,6 +288,11 @@ interface ClusterNode {
   solidPosition: THREE.Vector3
   // 平面落位（§5.13）：方位角与水平距离保持、高度归零、平面内松弛推开（core/flatLayout）
   flatPosition: THREE.Vector3
+  // 聚焦时星团内星球的压暗程度（阶段 5 后用户反馈）：0 = 原样，1 = 压足（RENDER.planetFocusScale）。
+  // 每帧向目标平滑逼近——聚焦进入 / 离开时星球亮度平滑过渡
+  focusDim: number
+  // 星球循环读的「亮度压暗系数」：1 = 原样，planetFocusScale = 压足。由 focusDim 每帧算出
+  focusScaleFactor: number
   // 摊平动画（阶段 4）：null = 不在变形中。位置与轨道面朝向按 easeInOutCubic 在立体 / 平面两套值之间插值；
   // toFlatness 是本次动画的目标（0 = 立体，1 = 平面）。动画结束 currentFlatness 落成目标值并清掉本字段
   flatMorph: {
@@ -685,6 +690,8 @@ export class StarScene {
         // 幽灵化初值对应「原样」；之后每帧向 setDimmed 设的目标平滑逼近
         ghost: false,
         ghostLevel: 0,
+        focusDim: 0,
+        focusScaleFactor: 1,
         coreHalo,
         nebula,
         nebulaBaseOpacity,
@@ -1099,6 +1106,11 @@ export class StarScene {
       }
       cluster.ghostLevel += ((cluster.ghost ? 1 : 0) - cluster.ghostLevel) * 0.12
       const ghostScale = clusterGhostScale(cluster)
+      // 聚焦压暗（用户反馈）：聚焦中的星团里星球太亮看不清图标——朝 planetFocusScale 平滑
+      const focusTarget = this.focusedCategoryId === cluster.id ? 1 : 0
+      cluster.focusDim += (focusTarget - cluster.focusDim) * 0.12
+      // 星球的亮度压暗系数：1 = 原样，planetFocusScale = 压足。存字段给星球循环读
+      cluster.focusScaleFactor = 1 - (1 - RENDER.planetFocusScale) * cluster.focusDim
 
       // 核心的自发光：基准 + 呼吸，再按接近度调光。核心在全景里晕开，贴近之后是一块平的圆盘——
       // 不调暗的话聚焦画面正中是一团刺眼的亮光，压住旁边的星球和标注（与主星调光是同一个办法）。
@@ -1239,10 +1251,11 @@ export class StarScene {
         // 可连接：轻微呼吸，生机盎然
         emissiveTarget = visual.emissiveIntensity * (1 + Math.sin(time * 1.8 + node.phase) * 0.16)
       }
-      node.material.emissiveIntensity += (emissiveTarget - node.material.emissiveIntensity) * 0.1
+      node.material.emissiveIntensity += (emissiveTarget * cluster.focusScaleFactor - node.material.emissiveIntensity) * 0.1
 
       node.haloMaterial.color.lerp(this.tmpColor.setHex(visual.halo), 0.08)
-      const haloTarget = this.haloOpacityTarget(visual, node.dim)
+      // 光晕同样按聚焦压暗（光晕叠在图标上，是「聚焦后看不清图标」的主因）
+      const haloTarget = this.haloOpacityTarget(visual, node.dim) * cluster.focusScaleFactor
       node.haloMaterial.opacity += (haloTarget - node.haloMaterial.opacity) * 0.1
 
       // 搜索淡化
@@ -1278,9 +1291,13 @@ export class StarScene {
         .copy(this.tmpVector2)
         .applyQuaternion(cluster.inverseQuaternion)
         .multiplyScalar(LAYOUT.planetRadius * 1.05)
-      // 图标随接近度变淡（远处隐约可见），搜索淡化照旧叠加在它上面
+      // 图标：随接近度变淡（远处隐约可见），搜索淡化照旧叠加；聚焦星团时图标
+      // 反向增强到全不透明——星球本体与光晕已按 planetFocusScale 压暗，图标要突出可读
+      //（用户反馈：聚焦后星球太亮看不清图标——压星球、提图标双向一起做）
+      const focusFactor = cluster.focusScaleFactor
+      const iconOpacity = Math.min(1, (iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)) / Math.max(focusFactor, 0.001))
       ;(node.iconSprite.material as THREE.SpriteMaterial).opacity =
-        iconOpacityFor(cluster.proximity) * (0.35 + node.dim * 0.65)
+        focusFactor < 1 ? Math.max(iconOpacity, 0.9) : iconOpacity
 
       // 夜面城市灯光（阶段 5，§5.9-8）：灯点半球转到「背离主星」的一侧——
       // 主星在原点，背离方向 = 星球世界位置的单位向量；把它换算进星团组的局部坐标系
