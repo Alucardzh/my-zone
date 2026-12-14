@@ -2,7 +2,15 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useWebsitesStore } from './websites'
+import { RENDER } from '@/components/galaxy/settings'
 import type { SearchResult } from '@/components/galaxy/core/search'
+
+/** 亮度面板的三个滑杆值（聚焦辉光 / 星团核心亮度 / 星球亮度），均为 0–1 的比例 */
+export interface Brightness {
+  focusBloom: number
+  coreGlow: number
+  planetGlow: number
+}
 
 // 快速定位锁定的星球（设计 §5.8）：planetId / clusterId 供场景定位目标，name / host 给瞄准框文字。
 // 由 Header 的回车 / 点击写入；真正的镜头飞行与瞄准框显示由 Task 6 的 store 动作编排
@@ -30,6 +38,62 @@ export const useUIStore = defineStore('ui', () => {
     // 开关已删除：保留动作避免引用点崩（无调用方），直接把状态钉在 true
     always3D.value = true
   }
+
+  // ============ 亮度设置面板（2026-12-14） ============
+  // 三个滑杆的值：聚焦辉光（聚焦足时的 bloom strength）、星团核心亮度、星球亮度。
+  // 持久化到 localStorage（键 starmapBrightness）；加载时逐字段校验，越界 / 缺失回退默认。
+  // setBrightness 会立即把值写进 settings.ts 的 RENDER 对应字段——GalaxyView 的聚焦调光
+  // 链路读 RENDER.*，运行时改字段即全局生效（settings.ts 里的值只是出厂默认）
+  const BRIGHTNESS_DEFAULT = { focusBloom: 0.1, coreGlow: 0.3, planetGlow: 0 }
+  const BRIGHTNESS_LIMITS = {
+    focusBloom: { min: 0, max: 0.9 },
+    coreGlow: { min: 0, max: 1 },
+    planetGlow: { min: 0, max: 1 }
+  }
+  const BRIGHTNESS_KEY = 'starmapBrightness'
+
+  // 从 localStorage 读回（越界 / 缺失 / 坏 JSON 逐字段回退默认）
+  const loadBrightness = (): { focusBloom: number; coreGlow: number; planetGlow: number } => {
+    const result = { ...BRIGHTNESS_DEFAULT }
+    try {
+      const raw = localStorage.getItem(BRIGHTNESS_KEY)
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<Brightness>
+        for (const key of Object.keys(BRIGHTNESS_DEFAULT) as Array<keyof Brightness>) {
+          const value = saved[key]
+          const { min, max } = BRIGHTNESS_LIMITS[key]
+          if (typeof value === 'number' && value >= min && value <= max) result[key] = value
+        }
+      }
+    } catch (err) {
+      console.error('读取亮度设置失败，回退默认值:', err)
+    }
+    return result
+  }
+
+  const brightness = ref(loadBrightness())
+
+  // 把当前值应用到 RENDER（运行时覆盖出厂默认）：核心亮度 / 星球亮度直接覆盖对应字段；
+  // 聚焦辉光写到 focusBloomStrength（bloomStrength 是非聚焦基准，不能被面板覆盖）
+  const applyBrightness = (): void => {
+    RENDER.focusBloomStrength = brightness.value.focusBloom
+    RENDER.coreFocusScale = brightness.value.coreGlow
+    RENDER.planetFocusScale = brightness.value.planetGlow
+  }
+
+  // 合并写回 + 应用（面板滑杆 @input 直接调）
+  const setBrightness = (patch: Partial<Brightness>): void => {
+    brightness.value = { ...brightness.value, ...patch }
+    localStorage.setItem(BRIGHTNESS_KEY, JSON.stringify(brightness.value))
+    applyBrightness()
+  }
+
+  // 亮度面板的显隐（Header 的齿轮开、遮罩 / Esc 关）
+  const brightnessPanelVisible = ref(false)
+  const showBrightnessPanel = () => { brightnessPanelVisible.value = true }
+  const hideBrightnessPanel = () => { brightnessPanelVisible.value = false }
+  // store 初始化即应用一次：刷新页面后面板值（localStorage）直接生效，不等用户开面板
+  applyBrightness()
 
   // 快速定位锁定的星球；null 表示没有锁定（瞄准框不显示、星球公转不冻结）
   const lockedPlanet = ref<LockedPlanetEntry | null>(null)
@@ -142,6 +206,11 @@ export const useUIStore = defineStore('ui', () => {
     focusCategory,
     always3D,
     toggleAlways3D,
+    brightness,
+    setBrightness,
+    brightnessPanelVisible,
+    showBrightnessPanel,
+    hideBrightnessPanel,
     initUI
   }
 })

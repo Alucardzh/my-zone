@@ -1023,10 +1023,12 @@ export class StarScene {
       // 光源只减半以保住非聚焦星团的基础照明
       this.starLight.intensity = RENDER.starLightIntensity * (1 - 0.5 * this.focusDim)
     }
-    // 辉光强度聚焦时压到 0.1（用户 2026-12-14 定：减半后「好多了但还是亮」，再压到 0.1）。
-    // 随 focusDim 从基准 0.9 平滑滑到 0.1——bloom 是全屏后期，材质压黑拦不住它对
-    // 残余高亮像素（主星、核心、图标）的二次放大，强度才是它的总开关
-    this.post.setBloomStrength(RENDER.bloomStrength + (0.1 - RENDER.bloomStrength) * this.focusDim)
+    // 辉光强度聚焦时压到面板值（RENDER.focusBloomStrength，亮度面板的「聚焦辉光」滑杆；
+    // 出厂默认 0.1）。随 focusDim 从非聚焦基准平滑滑到面板值——bloom 是全屏后期，
+    // 材质压黑拦不住它对残余高亮像素（主星、核心、图标）的二次放大，强度才是它的总开关
+    this.post.setBloomStrength(
+      RENDER.bloomStrength + (RENDER.focusBloomStrength - RENDER.bloomStrength) * this.focusDim
+    )
 
     const aspect = this.width / this.height
 
