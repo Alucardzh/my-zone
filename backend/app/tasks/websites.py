@@ -257,27 +257,36 @@ async def get_favicon_url(base_url: str) -> str | None:
 
 def _extract_icon_from_html(page_url: str, html: str) -> str | None:
     """从 HTML 里抠 <link rel="...icon..."> 的 href，绝对化后返回。
-    只用正则不引解析器：页面可能不是合法 HTML，且依赖越少越好。"""
+    只用正则不引解析器：页面可能不是合法 HTML，且依赖越少越好。
+    属性值同时兼容带引号与不带引号两种写法——实测 www.gds.org.cn 的 HTML 是
+    `<link rel=icon href=/favicon.ico type=image/x-icon>` 这种无引号压缩写法，
+    原来的正则只认引号写法，整条声明会被漏掉。"""
     if not html:
         return None
-    # rel 顺序任意、大小写不敏感；rel="icon" / "shortcut icon" / "apple-touch-icon" 都算
-    link_pattern = re.compile(
-        r"<link\b[^>]*?rel=[\"']([^\"']*icon[^\"']*)[\"'][^>]*?href=[\"']([^\"']+)[\"']",
-        re.IGNORECASE,
+    # 逐条 <link ...> 解析属性：属性名大小写不敏感，值支持双引号 / 单引号 / 无引号
+    attr_re = re.compile(
+        r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"""
     )
-    href_pattern = re.compile(r"href=[\"']([^\"']+)[\"']", re.IGNORECASE)
     candidates: list[str] = []
-    for match in link_pattern.finditer(html):
-        candidates.append(match.group(2))
-    # link 标签里属性顺序相反（href 在 rel 前面）的写法兜底
-    if not candidates:
-        for match in re.finditer(r"<link\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*?>", html, re.IGNORECASE):
-            tag = match.group(0)
-            if re.search(r"rel=[\"'][^\"']*icon[^\"']*[\"']", tag, re.IGNORECASE):
-                candidates.append(match.group(1))
+    for tag_match in re.finditer(r"<link\b[^>]*>", html, re.IGNORECASE):
+        attrs: dict[str, str] = {}
+        for m in attr_re.finditer(tag_match.group(0)):
+            value = (
+                m.group(2)
+                if m.group(2) is not None
+                else m.group(3)
+                if m.group(3) is not None
+                else m.group(4)
+            )
+            attrs[m.group(1).lower()] = value or ""
+        rel = attrs.get("rel", "").lower()
+        href = (attrs.get("href") or "").strip()
+        # rel="icon" / "shortcut icon" / "apple-touch-icon" / "mask-icon" 都算
+        if "icon" in rel and href:
+            candidates.append(href)
 
     for href in candidates:
-        url = urljoin(page_url, href.strip())
+        url = urljoin(page_url, href)
         if url.startswith(("http://", "https://")):
             return url
     return None
