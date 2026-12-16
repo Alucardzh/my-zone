@@ -79,10 +79,17 @@ async def download_favicon(website_id: int, reset_on_fail: bool = True) -> str |
         filename = f"{uuid4().hex}.ico"
         file_path = icons_dir / filename
 
-        # 尝试获取favicon，先尝试主URL，如果失败则尝试back_url
-        favicon_url = await get_favicon_url(str(w.url))
+        # 尝试获取favicon：优先站点自声明的 icon_url（内网自建服务等与主站
+        # 不同源的图标，自动探测链发现不了——2026-12-16 用户需求），
+        # 没填再走自动链（先主URL后back_url）
+        favicon_url: str | None = None
+        if w.icon_url:
+            favicon_url = str(w.icon_url)
+            logger.info("网站 %s 使用声明的图标地址: %s", website_id, favicon_url)
+        if not favicon_url:
+            favicon_url = await get_favicon_url(str(w.url))
 
-        # 如果主URL获取favicon失败，且存在back_url，则尝试back_url
+        # 自动链：主URL没找到且存在back_url时，尝试back_url
         if not favicon_url and w.back_url:
             logger.info(
                 "尝试使用备用链接获取网站 %s 的图标: %s", website_id, w.back_url

@@ -1282,7 +1282,7 @@ const structureKey = computed(() => {
     .map(category => `${category.id}:${category.name}:${category.icon ?? ''}:${websitesStore.isCategoryHidden(category.id) ? 0 : 1}`)
     .join('|')
   const sites = websitesStore.websites
-    .map(site => `${site.id}:${site.name}:${site.category_id ?? ''}:${site.url}:${site.back_url ?? ''}:${site.icon ?? ''}:${site.sort_order ?? 0}`)
+    .map(site => `${site.id}:${site.name}:${site.category_id ?? ''}:${site.url}:${site.back_url ?? ''}:${site.icon ?? ''}:${site.icon_url ?? ''}:${site.sort_order ?? 0}`)
     .join('|')
   return `${categories}##${sites}`
 })

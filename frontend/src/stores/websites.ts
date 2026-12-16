@@ -23,9 +23,10 @@ import { heatAfterClick, parseHeatAt } from '@/components/galaxy/core/heat'
 import { handleApiError, rawFetch } from '@/api/common'
 
 // 表单/拖拽提交用的网站数据：back_url、description 允许 null，表示"清空该字段"
-export type WebsiteFormInput = Partial<Omit<Website, 'id' | 'back_url' | 'description'>> & {
+export type WebsiteFormInput = Partial<Omit<Website, 'id' | 'back_url' | 'description' | 'icon_url'>> & {
   back_url?: string | null
   description?: string | null
+  icon_url?: string | null
 }
 
 // 新建网站时 name、url 必填
@@ -44,7 +45,8 @@ const pickWebsiteUpdate = (updates: WebsiteFormInput): WebsiteUpdatePayload => (
   description: updates.description,
   category_id: updates.category_id,
   sort_order: updates.sort_order,
-  icon: updates.icon
+  icon: updates.icon,
+  icon_url: updates.icon_url
 })
 
 /**
@@ -295,6 +297,7 @@ export const useWebsitesStore = defineStore('websites', () => {
             category_id: website.category_id,
             sort_order: website.sort_order || 0,
             icon: website.icon,
+            icon_url: website.icon_url ?? undefined,
             heat: 0,
             heat_at: null
           }
@@ -306,6 +309,7 @@ export const useWebsitesStore = defineStore('websites', () => {
         category_id: website.category_id,
         sort_order: website.sort_order || 0,
         icon: website.icon,
+        icon_url: website.icon_url,
         })
       websites.value.push(newWebsite)
       return newWebsite
@@ -413,6 +417,7 @@ export const useWebsitesStore = defineStore('websites', () => {
     if (current) {
       Object.assign(current, {
         icon: updated.icon,
+        icon_url: updated.icon_url,
         name: updated.name,
         url: updated.url,
         back_url: updated.back_url,

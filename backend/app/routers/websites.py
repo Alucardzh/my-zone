@@ -72,6 +72,8 @@ async def update_website(
         new_data["url"] = str(new_data["url"])  # AnyUrl -> str
     if "back_url" in new_data and new_data["back_url"] is not None:
         new_data["back_url"] = str(new_data["back_url"])  # AnyUrl -> str
+    if "icon_url" in new_data and new_data["icon_url"] is not None:
+        new_data["icon_url"] = str(new_data["icon_url"])  # AnyUrl -> str
 
     if "category_id" in new_data:
         category = None

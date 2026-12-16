@@ -44,6 +44,11 @@ async def ensure_website_heat_columns() -> None:
                 'ALTER TABLE "websites" ADD COLUMN "heat_at" TIMESTAMP'
             )
             logger.info("已为 websites 表补列 heat_at")
+        if "icon_url" not in columns:
+            await conn.execute_script(
+                'ALTER TABLE "websites" ADD COLUMN "icon_url" VARCHAR(1024)'
+            )
+            logger.info("已为 websites 表补列 icon_url")
     except Exception as e:  # noqa: BLE001 补列失败不阻断启动
         logger.warning("websites 表热度列补列失败: %s", e)
         # 控制台也留一条：补列失败后所有网站接口都会报错，docker logs 里要看得见原因

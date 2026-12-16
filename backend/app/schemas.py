@@ -96,10 +96,20 @@ class WebsiteCreate(BaseModel):
     category_id: Optional[int] = None
     sort_order: int = 0
     icon: Optional[str] = Field(None, max_length=255)
+    # 站点自声明的图标地址（可选）：内网自建服务等与主站不同源的图标入口
+    icon_url: Optional[AnyUrl] = None
 
     @field_validator("back_url", mode="before")
     @classmethod
     def validate_back_url(cls, v):
+        """将空字符串转换为 None"""
+        if v == "" or v is None:
+            return None
+        return v
+
+    @field_validator("icon_url", mode="before")
+    @classmethod
+    def validate_icon_url(cls, v):
         """将空字符串转换为 None"""
         if v == "" or v is None:
             return None
@@ -116,10 +126,19 @@ class WebsiteUpdate(BaseModel):
     category_id: Optional[int] = None
     sort_order: Optional[int] = None
     icon: Optional[str] = Field(None, max_length=255)
+    icon_url: Optional[AnyUrl] = None
 
     @field_validator("back_url", mode="before")
     @classmethod
     def validate_back_url(cls, v):
+        """将空字符串转换为 None"""
+        if v == "" or v is None:
+            return None
+        return v
+
+    @field_validator("icon_url", mode="before")
+    @classmethod
+    def validate_icon_url(cls, v):
         """将空字符串转换为 None"""
         if v == "" or v is None:
             return None
@@ -137,12 +156,21 @@ class WebsiteOut(BaseModel):
     sort_order: int
     category_id: Optional[int] = None
     icon: Optional[str] = None
+    icon_url: Optional[AnyUrl] = None
     heat: float = 0
     heat_at: Optional[datetime] = None
 
     @field_validator("back_url", mode="before")
     @classmethod
     def validate_back_url(cls, v):
+        """将空字符串转换为 None"""
+        if v == "" or v is None:
+            return None
+        return v
+
+    @field_validator("icon_url", mode="before")
+    @classmethod
+    def validate_icon_url(cls, v):
         """将空字符串转换为 None"""
         if v == "" or v is None:
             return None

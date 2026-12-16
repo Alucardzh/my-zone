@@ -10,6 +10,7 @@ export interface WebsiteResponse {
   sort_order: number
   category_id?: number
   icon?: string
+  icon_url?: string
   heat?: number
   heat_at?: string | null
 }
@@ -22,6 +23,7 @@ export interface WebsiteCreatePayload {
   category_id?: number
   sort_order?: number
   icon?: string
+  icon_url?: string | null
 }
 
 export interface WebsiteUpdatePayload {
@@ -32,6 +34,7 @@ export interface WebsiteUpdatePayload {
   category_id?: number
   sort_order?: number
   icon?: string
+  icon_url?: string | null
 }
 
 export interface WebsiteListParams {

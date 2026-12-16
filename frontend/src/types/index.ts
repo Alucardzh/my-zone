@@ -26,6 +26,7 @@ export interface Website {
   back_url?: string
   icon?: string
   iconSvg?: string
+  icon_url?: string
   category_id?: number
   description?: string
   sort_order?: number

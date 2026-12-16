@@ -152,6 +152,9 @@ class Website(Model):
     description = fields.TextField(null=True)
     sort_order = fields.IntField(default=0)
     icon = fields.CharField(max_length=255, default="default.webp")
+    # 站点自声明的图标地址（可选）：内网自建服务等图标与主站不同源的场景，
+    # 自动探测链发现不了，填了则抓取时最优先用它（2026-12-16 用户需求）
+    icon_url = fields.CharField(max_length=1024, null=True)
     category = fields.ForeignKeyField(
         "models.Category", related_name="websites", on_delete=fields.RESTRICT, null=True
     )
@@ -183,6 +186,7 @@ class Website(Model):
                 "description": w.description,
                 "sort_order": w.sort_order,
                 "icon": w.icon,
+                "icon_url": w.icon_url,
                 "category_id": w.category_id,
                 "created_at": w.created_at.isoformat() if w.created_at else None,
             }
@@ -206,6 +210,7 @@ class Website(Model):
             description=payload.description,
             sort_order=payload.sort_order,
             icon=payload.icon if payload.icon else "default.webp",
+            icon_url=str(payload.icon_url) if payload.icon_url else None,
             category=category,
             owner=user,
         )

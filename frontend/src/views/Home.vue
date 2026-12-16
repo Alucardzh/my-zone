@@ -168,6 +168,19 @@
             </div>
 
             <div>
+              <label class="mb-2 block text-sm font-medium text-slate-300">图标地址（可选）</label>
+              <input
+                v-model="websiteForm.icon_url"
+                type="url"
+                class="w-full rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-primary-400 focus:outline-none"
+                placeholder="http://192.168.3.10:3430/icons/favicon.svg"
+              />
+              <p class="mt-1 text-xs text-slate-500">
+                填了则优先抓这个地址的图标（内网自建服务等主站找不到图标的场景）；留空自动探测
+              </p>
+            </div>
+
+            <div>
               <label class="mb-2 block text-sm font-medium text-slate-300">描述（可选）</label>
               <textarea
                 v-model="websiteForm.description"
@@ -316,6 +329,7 @@ const websiteForm = ref({
   back_url: '',
   description: '',
   icon: '',
+  icon_url: '',
   sort_order: 0
 })
 
@@ -338,6 +352,7 @@ const handleAddWebsite = (categoryId: number) => {
     back_url: '',
     description: '',
     icon: '',
+    icon_url: '',
     sort_order: 0
   }
   showWebsiteDialog.value = true
@@ -352,6 +367,7 @@ const handleEditWebsite = (website: Website) => {
     back_url: website.back_url || '',
     description: website.description || '',
     icon: website.icon || '',
+    icon_url: website.icon_url || '',
     sort_order: website.sort_order || 0
   }
   showWebsiteDialog.value = true
@@ -375,6 +391,7 @@ const handleSaveWebsite = async () => {
     back_url: websiteForm.value.back_url || null,
     description: websiteForm.value.description || null,
     icon: websiteForm.value.icon || undefined,
+    icon_url: websiteForm.value.icon_url || null,
     sort_order: websiteForm.value.sort_order || 0
   }
 
@@ -408,6 +425,7 @@ const closeWebsiteDialog = () => {
     back_url: '',
     description: '',
     icon: '',
+    icon_url: '',
     sort_order: 0
   }
 }
