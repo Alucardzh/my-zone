@@ -136,6 +136,19 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if self._is_auth_status_path(path):
             return await call_next(request)
 
+        # refresh 豁免：自带 refresh_token 校验（无效即 401），且是续期链路的必经点——
+        # 被限流就会触发前端 clearAuthAndRedirect 把人踢出登录（1591a4d 的教训链）。
+        # 注意这条豁免当时因编辑事故从未落盘，2026-12-16 用户问"刷新图标会不会限速"
+        # 排查时发现并补齐。
+        if self._is_refresh_path(path):
+            return await call_next(request)
+
+        # 图标静态文件豁免：GET 静态资源，首屏 117 个图标并发可打满 default 桶，
+        # 挤掉业务请求后又会触发 429 → 踢出登录的连锁（同上，1591a4d 应做未做）。
+        # 只豁免 GET：show_icons 只注册了 GET，写方法即便伪造路径也照常计桶
+        if request.method == "GET" and self._is_static_asset(path):
+            return await call_next(request)
+
         # 确定限流策略
         if self._is_login_path(path):
             limit, window = self.login_limit, self.login_window
@@ -226,6 +239,22 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/auth/me",
         )
         return any(path.startswith(p) for p in auth_status_paths)
+
+    def _is_refresh_path(self, path: str) -> bool:
+        """判断是否为 token 刷新端点（豁免限流）"""
+        refresh_paths = (
+            "/api/auth/refresh",
+            "/auth/refresh",
+        )
+        return any(path.startswith(p) for p in refresh_paths)
+
+    def _is_static_asset(self, path: str) -> bool:
+        """判断是否为图标静态文件路径（配合 GET 方法豁免限流）
+
+        /api/icons/{file} 是磁盘文件直读，成本与 nginx 静态相当；
+        首屏 117 个图标并发可打满 default 桶。
+        """
+        return path == "/api/icons" or path.startswith("/api/icons/")
 
 
 class AdvancedRateLimiter:
