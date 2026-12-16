@@ -186,6 +186,33 @@ async def download_favicon(website_id: int, reset_on_fail: bool = True) -> str |
         return None
 
 
+async def _probe_icon_url(client: httpx.AsyncClient, favicon_url: str) -> bool:
+    """探测一个候选图标地址是否可用：200 且内容不是 HTML。
+
+    先 HEAD（轻）；HEAD 不给 200 而且不是 404/410 时用流式 GET 复核——
+    有的 WAF/服务器拒 HEAD 只放 GET（实测 www.shzfgjj.cn：HEAD 403，GET 200 image/x-icon）。
+    """
+    try:
+        response = await client.head(favicon_url)
+        content_type = response.headers.get("content-type", "").lower()
+        if response.status_code == 200 and "html" not in content_type:
+            return True
+        # 404/410：明确不存在，不必再 GET
+        if response.status_code in (404, 410):
+            return False
+    except Exception as e:
+        logger.error("获取网站 %s 的图标URL时出错(HEAD): %s", favicon_url, e)
+
+    # HEAD 被拒/异常：流式 GET 复核（只读响应头，正文不下载）
+    try:
+        async with client.stream("GET", favicon_url) as response:
+            content_type = response.headers.get("content-type", "").lower()
+            return response.status_code == 200 and "html" not in content_type
+    except Exception as e:
+        logger.error("获取网站 %s 的图标URL时出错(GET): %s", favicon_url, e)
+        return False
+
+
 async def get_favicon_url(base_url: str) -> str | None:
     """
     获取网站的favicon URL
@@ -222,16 +249,8 @@ async def get_favicon_url(base_url: str) -> str | None:
 
         for path in common_paths:
             favicon_url = urljoin(base_url, path)
-            try:
-                response = await client.head(favicon_url)
-                # 状态 200 也要看内容类型：SPA 兜底路由会把 HTML 当 200 返回，
-                # 那种页面不是图标，不能算命中
-                content_type = response.headers.get("content-type", "").lower()
-                if response.status_code == 200 and "html" not in content_type:
-                    return favicon_url
-            except Exception as e:
-                logger.error("获取网站 %s 的图标URL时出错: %s", base_url, e)
-                continue
+            if await _probe_icon_url(client, favicon_url):
+                return favicon_url
 
     return None
 
