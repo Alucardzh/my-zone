@@ -1024,14 +1024,17 @@ const openPlanetMenu = (website: Website, x: number, y: number) => {
 
 // 重新抓取图标：后端同步探测主/备链接并下载（可能耗时数秒），
 // 期间菜单已关闭，用 toast 提示进行中；结果按「icon 是否变化」区分成败
+// 注意必须在请求前快照旧 icon：website 是 store 里的响应式引用，
+// store 更新 icon 后 website.icon 跟着变，请求后再比就恒等了（首版 bug：抓取成功也报失败）
 const refreshingIconId = ref<number | null>(null)
 const handleRefreshIcon = async (website: Website) => {
   if (refreshingIconId.value !== null) return
   refreshingIconId.value = website.id
+  const previousIcon = website.icon
   toastStore.info(`正在重新获取「${website.name}」的图标...`)
   try {
     const updated = await websitesStore.refreshWebsiteIcon(website.id)
-    if (updated && updated.icon && updated.icon !== website.icon) {
+    if (updated && updated.icon && updated.icon !== previousIcon) {
       toastStore.success(`「${website.name}」的图标已更新`)
     } else {
       toastStore.warning(`未能获取「${website.name}」的图标，已保留原图标`)
