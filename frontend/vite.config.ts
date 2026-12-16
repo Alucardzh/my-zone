@@ -19,5 +19,10 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    // Home 路由 chunk（three.js，懒加载、gzip 后 ~177KB）必然超过默认 500KB 提醒，
+    // 抬到 800KB 让其他 chunk 超限时仍能报警——不要为消警告设成 Infinity
+    chunkSizeWarningLimit: 800,
+  },
 })
 

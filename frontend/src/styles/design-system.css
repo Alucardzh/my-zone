@@ -272,6 +272,39 @@
 
 /* 非 autofill 状态下不套 inset 阴影（正常聚焦环要在 bento-input:focus 里生效） */
 
+/* ============================================
+   连通性按钮颜色状态（2026-12-14 用户设计，2026-12-16 补齐——
+   5395414 只落了 JS 的 statusIconClass，CSS 因 CRLF 编辑事故从未落盘，
+   类名挂上了但没有规则，三色循环上线以来实际不生效）
+   检测中：红白绿循环闪烁；绿=全部可连接；红=有不可连接；白=未检测/混合态
+   ============================================ */
+.conn-checking {
+  animation: conn-cycle 1.2s linear infinite;
+}
+
+.conn-ok {
+  color: #4ade80;
+}
+
+.conn-fail {
+  color: #f87171;
+}
+
+/* conn-idle 与默认色一致（slate-300），不额外设规则 */
+
+@keyframes conn-cycle {
+  0%,
+  100% {
+    color: #f87171;
+  }
+  33% {
+    color: #ffffff;
+  }
+  66% {
+    color: #4ade80;
+  }
+}
+
 .bento-input:focus {
   outline: none;
   border-color: var(--primary-500);

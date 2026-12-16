@@ -4,6 +4,12 @@
 @import '@fontsource/inter/700.css';
 @import '@fontsource/inter/900.css';
 
+/* Design System - 麦粽便当盒 Bento
+   @import 必须在所有规则语句之前（CSS 规范，否则构建时被静默丢弃）——
+   a674a5f 把 material-symbols 换成内联 @font-face 后这条被挤到规则后面，
+   整个 design-system 从产物里消失，2026-12-16 修复并加此注释 */
+@import './styles/design-system.css';
+
 /* Material Symbols - 本地子集字体（只含项目用到的 27 个图标码位，3.7MB → 31KB；
    子集由 Google Fonts 的 icon_names 参数生成，新增图标时需重新生成子集并更新此文件） */
 @font-face {
@@ -28,9 +34,6 @@
   direction: ltr;
   -webkit-font-smoothing: antialiased;
 }
-
-/* Design System - 麦粽便当盒 Bento */
-@import './styles/design-system.css';
 
 @tailwind base;
 @tailwind components;
