@@ -22,12 +22,17 @@ from app.logging import setup_logging, INFO
 
 logger = setup_logging(logger_name=__name__, level=INFO, backup_count=1)
 
+# 抓取超时（2026-12-16 用户反馈：慢站会让同步接口长时间 pending）。
+# 手动「重新获取图标」是同步接口，用户在等——几秒级超时足够判断站点可达性；
+# 分项设置：连接 3s / 写超时 3s / 读 5s（下载大图标也够），整体不拖泥带水。
+FETCH_TIMEOUT = httpx.Timeout(connect=3.0, write=3.0, read=5.0, pool=3.0)
+
 
 async def get_favicon(
     favicon_url: str, filename: str, file_path: str, website: Website
 ) -> bool:
     """下载图标，保存成功返回 True"""
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=FETCH_TIMEOUT, follow_redirects=True) as client:
         try:
             response = await client.get(favicon_url, headers={"User-Agent": "Mozilla/5.0"})
             if response.status_code == 200:
@@ -123,7 +128,7 @@ async def get_favicon_url(base_url: str) -> str | None:
     """
     获取网站的favicon URL
     """
-    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=FETCH_TIMEOUT, follow_redirects=True) as client:
         # 先解析首页 HTML 里声明的 icon（<link rel="icon" href="...">）：
         # 很多站点不提供 /favicon.ico 而用 .png / .svg / 带查询串的地址，浏览器用的就是这条声明
         try:
