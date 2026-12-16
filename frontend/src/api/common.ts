@@ -201,11 +201,26 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
       }
     }
 
+    // 429 限流：写操作自动等待 Retry-After 后重试一次（2026-12-14，
+    // 编辑密集操作偶发限流的兜底；GET 不重试，避免放大量）
+    if (response.status === 429) {
+      const method = (init?.method ?? 'GET').toUpperCase()
+      const isWrite = ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method)
+      const retryAfter = Math.min(Number(response.headers.get('Retry-After') ?? 1) || 1, 5)
+      if (isWrite && !(init as RetryInit)?._retried429) {
+        await new Promise((resolve) => setTimeout(resolve, retryAfter * 1000))
+        return window.fetch(input, { ...init, _retried429: true } as RequestInit)
+      }
+    }
+
     return response
   } catch (error) {
     throw error
   }
 }
+
+/** 429 重试标记：挂到 RequestInit 上防止无限重试 */
+type RetryInit = RequestInit & { _retried429?: boolean }
 
 // 处理 API 错误
 export class ApiError extends Error {
