@@ -10,8 +10,11 @@
    整个 design-system 从产物里消失，2026-12-16 修复并加此注释 */
 @import './styles/design-system.css';
 
-/* Material Symbols - 本地子集字体（只含项目用到的 27 个图标码位，3.7MB → 31KB；
-   子集由 Google Fonts 的 icon_names 参数生成，新增图标时需重新生成子集并更新此文件） */
+/* Material Symbols - 本地子集字体（2026-12-16 重新生成：212 个图标 ligature、18KB；
+   名单 = 项目里模板字面 + icon: '...' 数据 + IconPicker 目录全集。
+   第一版只收了 27 个（模板字面），右键菜单这类「数据传图标名」的没扫到，
+   open_in_new/wifi_tethering/delete 等显示成了大写字母文本。
+   新增图标时需重新生成子集并更新此文件） */
 @font-face {
   font-family: 'Material Symbols Outlined';
   font-style: normal;

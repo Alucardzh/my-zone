@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Dict
 from uuid import uuid4
 from urllib.parse import urljoin
+import re
+
 import aiofiles
 import httpx
 from app.db.models import Website, Category, User
@@ -25,9 +27,9 @@ async def get_favicon(
     favicon_url: str, filename: str, file_path: str, website: Website
 ) -> bool:
     """下载图标，保存成功返回 True"""
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
         try:
-            response = await client.get(favicon_url)
+            response = await client.get(favicon_url, headers={"User-Agent": "Mozilla/5.0"})
             if response.status_code == 200:
                 # 保存文件
                 async with aiofiles.open(file_path, "wb") as f:
@@ -114,8 +116,21 @@ async def get_favicon_url(base_url: str) -> str | None:
     """
     获取网站的favicon URL
     """
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        # 首先尝试常见的favicon路径
+    async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        # 先解析首页 HTML 里声明的 icon（<link rel="icon" href="...">）：
+        # 很多站点不提供 /favicon.ico 而用 .png / .svg / 带查询串的地址，浏览器用的就是这条声明
+        try:
+            response = await client.get(base_url, headers={"User-Agent": "Mozilla/5.0"})
+            if response.status_code == 200:
+                favicon_url = _extract_icon_from_html(str(response.url), response.text)
+                if favicon_url:
+                    return favicon_url
+        except Exception as e:
+            logger.error("获取网站 %s 首页时出错: %s", base_url, e)
+
+        # 回退：探测常见的 favicon 路径。follow_redirects=True 必须开着——
+        # 相当多站点（实测 aimodeling.com）把裸域 301 到 www 或加路径，
+        # httpx 默认不跟随，HEAD 全部 301 → 四条路径全判死 → 图标永远抓不到
         common_paths = [
             "/favicon.ico",
             "/favicon.png",
@@ -133,6 +148,34 @@ async def get_favicon_url(base_url: str) -> str | None:
                 logger.error("获取网站 %s 的图标URL时出错: %s", base_url, e)
                 continue
 
+    return None
+
+
+def _extract_icon_from_html(page_url: str, html: str) -> str | None:
+    """从 HTML 里抠 <link rel="...icon..."> 的 href，绝对化后返回。
+    只用正则不引解析器：页面可能不是合法 HTML，且依赖越少越好。"""
+    if not html:
+        return None
+    # rel 顺序任意、大小写不敏感；rel="icon" / "shortcut icon" / "apple-touch-icon" 都算
+    link_pattern = re.compile(
+        r"<link\b[^>]*?rel=[\"']([^\"']*icon[^\"']*)[\"'][^>]*?href=[\"']([^\"']+)[\"']",
+        re.IGNORECASE,
+    )
+    href_pattern = re.compile(r"href=[\"']([^\"']+)[\"']", re.IGNORECASE)
+    candidates: list[str] = []
+    for match in link_pattern.finditer(html):
+        candidates.append(match.group(2))
+    # link 标签里属性顺序相反（href 在 rel 前面）的写法兜底
+    if not candidates:
+        for match in re.finditer(r"<link\b[^>]*?href=[\"']([^\"']+)[\"'][^>]*?>", html, re.IGNORECASE):
+            tag = match.group(0)
+            if re.search(r"rel=[\"'][^\"']*icon[^\"']*[\"']", tag, re.IGNORECASE):
+                candidates.append(match.group(1))
+
+    for href in candidates:
+        url = urljoin(page_url, href.strip())
+        if url.startswith(("http://", "https://")):
+            return url
     return None
 
 
