@@ -27,15 +27,77 @@ logger = setup_logging(logger_name=__name__, level=INFO, backup_count=1)
 # 分项设置：连接 3s / 写超时 3s / 读 5s（下载大图标也够），整体不拖泥带水。
 FETCH_TIMEOUT = httpx.Timeout(connect=3.0, write=3.0, read=5.0, pool=3.0)
 
+# 浏览器请求头：必须在 AsyncClient 层面带上（HEAD 探测也一样）——
+# 相当多站点/WAF 对 httpx 默认 UA 直接 403（实测 zwdt.sh.gov.cn/favicon.ico：
+# 无 UA 403、带浏览器 UA 200），之前 HEAD 探测没带 UA，四条路径全被判死
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
+
+
+def _looks_like_image(content_type: str, content: bytes) -> bool:
+    """判断下载到的内容是不是图片：有的 SPA 站点对任意路径都回 200 + index.html
+    （兜底路由），只看状态码会把 HTML 存成图标文件。先看 content-type，
+    再看魔数（部分服务器把 .ico 标成 application/octet-stream）。"""
+    if content_type.lower().startswith("image/"):
+        return True
+    if content_type and "html" in content_type.lower():
+        return False
+    head = content[:64]
+    if head.startswith(b"\x89PNG\r\n\x1a\n") or head.startswith(b"\xff\xd8\xff"):
+        return True
+    if head.startswith((b"GIF87a", b"GIF89a", b"\x00\x00\x01\x00")):
+        return True
+    if head[:4] == b"RIFF" and b"WEBP" in content[:16]:
+        return True
+    return b"<svg" in content[:1024].lower()
+
+
+async def _fetch_html_head(
+    client: httpx.AsyncClient, url: str
+) -> tuple[str, str] | None:
+    """取页面 HTML 的前段：读到 </head> 或 128KB 上限就停。
+    大首页（github 538KB / 5s+）全量下载又慢又贴着读超时，
+    而 <link rel="icon"> 总在 </head> 之前。返回 (最终 URL, HTML 文本)；
+    请求失败或非 200 返回 None。"""
+    try:
+        async with client.stream("GET", url) as response:
+            if response.status_code != 200:
+                return None
+            chunks = bytearray()
+            async for chunk in response.aiter_bytes():
+                chunks.extend(chunk)
+                if len(chunks) >= 128 * 1024 or b"</head>" in chunks:
+                    break
+            return str(response.url), chunks.decode(response.encoding or "utf-8", errors="ignore")
+    except Exception as e:
+        logger.error("获取网站 %s 首页时出错: %s", url, e)
+        return None
+
 
 async def get_favicon(
     favicon_url: str, filename: str, file_path: str, website: Website
 ) -> bool:
     """下载图标，保存成功返回 True"""
-    async with httpx.AsyncClient(timeout=FETCH_TIMEOUT, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=FETCH_TIMEOUT, follow_redirects=True, headers=BROWSER_HEADERS
+    ) as client:
         try:
-            response = await client.get(favicon_url, headers={"User-Agent": "Mozilla/5.0"})
+            response = await client.get(favicon_url)
             if response.status_code == 200:
+                content_type = response.headers.get("content-type", "")
+                if not _looks_like_image(content_type, response.content):
+                    logger.error(
+                        "网站 %s 的图标地址返回的不是图片（content-type=%s），跳过",
+                        website.id,
+                        content_type or "未知",
+                    )
+                    return False
                 # 保存文件
                 async with aiofiles.open(file_path, "wb") as f:
                     await f.write(response.content)
@@ -128,33 +190,44 @@ async def get_favicon_url(base_url: str) -> str | None:
     """
     获取网站的favicon URL
     """
-    async with httpx.AsyncClient(timeout=FETCH_TIMEOUT, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=FETCH_TIMEOUT, follow_redirects=True, headers=BROWSER_HEADERS
+    ) as client:
         # 先解析首页 HTML 里声明的 icon（<link rel="icon" href="...">）：
-        # 很多站点不提供 /favicon.ico 而用 .png / .svg / 带查询串的地址，浏览器用的就是这条声明
-        try:
-            response = await client.get(base_url, headers={"User-Agent": "Mozilla/5.0"})
-            if response.status_code == 200:
-                favicon_url = _extract_icon_from_html(str(response.url), response.text)
-                if favicon_url:
-                    return favicon_url
-        except Exception as e:
-            logger.error("获取网站 %s 首页时出错: %s", base_url, e)
+        # 很多站点不提供 /favicon.ico 而用 .png / .svg / 带查询串的地址，浏览器用的就是这条声明。
+        # 只读 HTML 前段（读到 </head> 或 128KB 停）：大首页（github 538KB/5s+）
+        # 全量下载慢且贴着读超时，而 <link> 总在 head 里
+        head_html = await _fetch_html_head(client, base_url)
+        if head_html is not None:
+            page_url, html = head_html
+            favicon_url = _extract_icon_from_html(page_url, html)
+            if favicon_url:
+                return favicon_url
 
         # 回退：探测常见的 favicon 路径。follow_redirects=True 必须开着——
         # 相当多站点（实测 aimodeling.com）把裸域 301 到 www 或加路径，
-        # httpx 默认不跟随，HEAD 全部 301 → 四条路径全判死 → 图标永远抓不到
+        # httpx 默认不跟随，HEAD 全部 301 → 路径全判死 → 图标永远抓不到。
+        # UA 也必须在 client 层带上（见 BROWSER_HEADERS）：
+        # 实测 zwdt.sh.gov.cn 无 UA 时 HEAD /favicon.ico 返回 403，带浏览器 UA 返回 200
         common_paths = [
             "/favicon.ico",
             "/favicon.png",
+            "/favicon.svg",
             "/apple-touch-icon.png",
             "/apple-touch-icon-precomposed.png",
+            # 站点把图标放在 logo.png 的不少（如 register.ccopyright.com.cn——
+            # 其首页对非浏览器返回 403，HTML 声明拿不到，只能靠路径兜底）
+            "/logo.png",
         ]
 
         for path in common_paths:
             favicon_url = urljoin(base_url, path)
             try:
                 response = await client.head(favicon_url)
-                if response.status_code == 200:
+                # 状态 200 也要看内容类型：SPA 兜底路由会把 HTML 当 200 返回，
+                # 那种页面不是图标，不能算命中
+                content_type = response.headers.get("content-type", "").lower()
+                if response.status_code == 200 and "html" not in content_type:
                     return favicon_url
             except Exception as e:
                 logger.error("获取网站 %s 的图标URL时出错: %s", base_url, e)
