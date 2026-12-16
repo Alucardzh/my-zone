@@ -4,7 +4,7 @@
 // 本目录模块保持纯净：不依赖 three.js / Vue，不访问 DOM。
 
 import { assignOrbits, rankPlanets, type PlanetRankInput } from './clusterOrbits'
-import { clusterSpecsFrom, layoutStarMap, rankClusters, type ClusterSpec } from './starMapLayout'
+import { clusterSpecsFrom, layoutStarMap, type ClusterSpec } from './starMapLayout'
 import { clustersToMigrate, planetsToMigrate, type ClusterMigration, type PlanetMigration } from './ranking'
 
 /** 分类清单的最小形状（GalaxyView 从 store 组装；星球的折算热度经 sites 传给 clusterSpecsFrom） */
@@ -40,29 +40,36 @@ export interface ResolvedMigration {
 export function resolveMigrations(input: MigrationInput): ResolvedMigration {
   const { before, after, categories, clusterOfPlanet, now } = input
 
-  // ---- 星球：按所在星团分组回填环 / 槽位 ----
-  const planetMigrations = planetsToMigrate(before, after, now)
+  // ---- 星球：按星团逐个「按新排名重新分配槽位」 ----
+  // 阈值闸门：星团内出现「超出阈值的名次对调」（planetsToMigrate 非空）才接受这次排名变更。
+  // 一旦接受，按新排名给该星团**全体成员**重新分配槽位——升番与降番一起迁。
+  // 只迁被判定为对调的少数星球会让它落进原地不动星球的槽位（图标重叠），
+  // 被挤下去的星球也不动，槽位出现空洞（分布不均）——2026-12-16 用户实测。
   const planets: PlanetMigration[] = []
-  for (const candidate of planetMigrations) {
-    const clusterId = clusterOfPlanet.get(candidate.id)
-    if (clusterId === undefined) continue
-    const beforeMembers = membersOf(before, clusterId, clusterOfPlanet, now)
-    const afterMembers = membersOf(after, clusterId, clusterOfPlanet, now)
+  for (const category of categories) {
+    const beforeMembers = before.filter(p => clusterOfPlanet.get(p.id) === category.id)
+    const afterMembers = after.filter(p => clusterOfPlanet.get(p.id) === category.id)
     if (beforeMembers.length === 0 || afterMembers.length === 0) continue
-    const oldSlot = assignOrbits(beforeMembers).find(slot => slot.id === candidate.id)
-    const newSlot = assignOrbits(afterMembers).find(slot => slot.id === candidate.id)
-    if (!oldSlot || !newSlot) continue
-    // 环 / 槽位都没变（只是名次对调落在了同环同槽——理论上不会，互换必换槽位）时跳过
-    if (oldSlot.ring === newSlot.ring && oldSlot.slot === newSlot.slot && oldSlot.slots === newSlot.slots) continue
-    planets.push({
-      id: candidate.id,
-      fromRing: oldSlot.ring,
-      fromSlot: oldSlot.slot,
-      fromSlots: oldSlot.slots,
-      toRing: newSlot.ring,
-      toSlot: newSlot.slot,
-      toSlots: newSlot.slots,
-    })
+    if (planetsToMigrate(beforeMembers, afterMembers, now).length === 0) continue
+
+    const oldSlots = assignOrbits(rankPlanets(beforeMembers, now).map(p => p.id))
+    const newSlots = assignOrbits(rankPlanets(afterMembers, now).map(p => p.id))
+    const oldSlotById = new Map(oldSlots.map(slot => [slot.id, slot] as const))
+    for (const newSlot of newSlots) {
+      const oldSlot = oldSlotById.get(newSlot.id)
+      // 新成员（before 里没有）不在迁移口径内——增删成员会触发重建，不走迁移
+      if (!oldSlot) continue
+      if (oldSlot.ring === newSlot.ring && oldSlot.slot === newSlot.slot && oldSlot.slots === newSlot.slots) continue
+      planets.push({
+        id: newSlot.id,
+        fromRing: oldSlot.ring,
+        fromSlot: oldSlot.slot,
+        fromSlots: oldSlot.slots,
+        toRing: newSlot.ring,
+        toSlot: newSlot.slot,
+        toSlots: newSlot.slots,
+      })
+    }
   }
 
   // ---- 星团：新旧两次折算 + 排名 + 落位 ----
@@ -81,29 +88,27 @@ export function resolveMigrations(input: MigrationInput): ResolvedMigration {
     )
   const beforeSpecs = toSpec(before)
   const afterSpecs = toSpec(after)
-  const oldRankById = new Map(rankClusters(beforeSpecs).map((spec, index) => [spec.id, index] as const))
-  const newPlacements = layoutStarMap(afterSpecs)
-  const placementById = new Map(newPlacements.map(p => [p.id, p] as const))
-  const clusterMigrations = clustersToMigrate(beforeSpecs, afterSpecs)
-    // 目标位置从落位拿；星团不在落位里（不可见且没落位——layoutStarMap 对隐藏的也占位）时跳过
-    .map(migration => {
-      const placement = placementById.get(migration.id)
-      void oldRankById
-      if (!placement) return null
-      return {
-        id: migration.id,
-        fromRank: migration.fromRank,
-        toRank: migration.toRank,
-        toPosition: { x: placement.position.x, y: placement.position.y, z: placement.position.z },
-      }
-    })
-    .filter((m): m is NonNullable<typeof m> => m !== null)
+  // 阈值闸门同上：出现超出阈值的名次对调才接受这次重排；接受后按新落位把
+  // **所有名次变了的星团**一起迁（与星球同一口径——只迁对调对会让升番星团
+  // 覆盖原位置的星团、被挤者不降，分布不均）
+  const beforePlacements = layoutStarMap(beforeSpecs)
+  const afterPlacements = layoutStarMap(afterSpecs)
+  const oldPlacementById = new Map(beforePlacements.map(p => [p.id, p] as const))
+  const accepted = clustersToMigrate(beforeSpecs, afterSpecs).length > 0
+  const clusterMigrations = accepted
+    ? afterPlacements.flatMap(placement => {
+        const oldPlacement = oldPlacementById.get(placement.id)
+        if (!oldPlacement || oldPlacement.rank === placement.rank) return []
+        return [
+          {
+            id: placement.id,
+            fromRank: oldPlacement.rank,
+            toRank: placement.rank,
+            toPosition: { x: placement.position.x, y: placement.position.y, z: placement.position.z },
+          },
+        ]
+      })
+    : []
 
   return { planets, clusters: clusterMigrations }
-}
-
-/** 某个星团的成员 id：按归属过滤后按 rankPlanets（折算到 now）排好——assignOrbits 的输入口径 */
-function membersOf(input: PlanetRankInput[], clusterId: number, clusterOfPlanet: ClusterOfPlanet, now: number): number[] {
-  const members = input.filter(p => clusterOfPlanet.get(p.id) === clusterId)
-  return rankPlanets(members, now).map(p => p.id)
 }

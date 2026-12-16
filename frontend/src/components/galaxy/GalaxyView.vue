@@ -138,7 +138,6 @@ import { parseHeatAt } from './core/heat'
 import { resolveMigrations, type MigrationCategory, type ResolvedMigration } from './core/migrationPipeline'
 import { shouldEnterCruise, type CruiseBlockers } from './core/cruise'
 import { type PlanetRankInput } from './core/clusterOrbits'
-import { mergeMigrations } from './core/ranking'
 import { matchTargets, type SearchTarget } from './core/search'
 import { STATUS_DOT } from './core/statusColors'
 import { parseLabelKey, type RectObstacle } from './core/labelLayout'
@@ -446,11 +445,11 @@ const rebuild = () => {
   // 此刻的形态目标是平面的话，不重设就停在了立体——按 flatnessTarget 补一次（目标没变时 no-op）
   scene.setFlatnessTarget(flatnessTarget)
 
-  // 排队中的迁移作废（阶段 3 修复）：pendingMigration 的目标位置是按「删除 / 增删之前的
+  // 排队中的迁移作废（阶段 3 修复）：排队的 goal 是按「删除 / 增删之前的
   // 布局」算的，重建已经按新布局排好了节点——把旧批次套到新节点上会把星团拖到旧布局的
   // 位置（实测：删除 Tailscale 星团后点 DEV 定位飞错位置）。快照已在上面刷新，新的迁移
   // 由下一次热度变化重新计算
-  pendingMigration = null
+  pendingGoalInput = null
   window.clearTimeout(migrationIdleTimer)
 }
 
@@ -1516,12 +1515,13 @@ const updateCruise = () => {
 // 空闲（无悬停、无按住、无飞行）则立即执行，否则排队、等空闲 0.4 秒后执行（合并取最后）。
 // 打开页面 / 重建不迁移：rebuild 之后刷新快照即可（快照即「上次排名」的输入）。
 
-// 上次排名的输入快照：rebuild 完成后刷新；迁移计算拿它与当前输入比
+// 上次**已应用**的排名输入快照：场景里槽位所对应的排名（rebuild 或迁移执行后刷新）。
+// before 必须始终等于场景实际落位——未达阈值没执行的排名变化不能写进这里，
+// 否则下一次比较拿到的 before 与场景脱节，新排名算出的升降槽位会再次错位。
 let lastRankingInput: { planets: PlanetRankInput[]; categories: MigrationCategory[]; clusterOfPlanet: Map<number, number> } | null = null
-// 排队中的迁移（合并取最后）与其解析时的排名快照：执行时快照必须跟 batch 走——
-// 若用「执行时的现值排名」刷新，排队窗口里排名又变过（连续点击）的话，快照与
-// 场景实际落到的槽位脱节，下一次迁移的 from 槽位就错了，星球会停在错误位置上互相重叠
-let pendingMigration: { batch: ResolvedMigration; input: ReturnType<typeof buildRankingInput> } | null = null
+// 忙时排队的最新目标输入：等空闲后拿它对着 lastRankingInput 重算一次迁移再执行
+//（不预先合并槽位清单：合并后的批量可能混进过期槽位）
+let pendingGoalInput: ReturnType<typeof buildRankingInput> | null = null
 // 「空闲 0.4 秒」的判定计时器
 let migrationIdleTimer = 0
 // 热度去抖计时器
@@ -1577,62 +1577,44 @@ watch(
         clusterOfPlanet: current.clusterOfPlanet,
         now: Date.now()
       })
-      lastRankingInput = current
       if (resolved.planets.length === 0 && resolved.clusters.length === 0) {
-        // 没有迁移（变化不足阈值 / 只是无关星球的并列变化）：当前排名就是最新事实，
-        // 快照必须跟上——不刷新的话下一次变化拿的 before 是更旧的排名，
-        // 算出的「旧槽位」会与场景节点的实际槽位脱节（实测：5.51 超出阈值那轮互换没执行就是这个原因）
-        lastRankingInput = current
+        // 没有达到阈值的变化：不迁移，快照也不动——快照必须继续等于场景实际落位。
+        // （之前这里把快照刷成 current，导致 before 与场景脱节，下一次达阈值的
+        //  重排按错位排名算槽位，升番覆盖、降番缺失、分布不均）
+        pendingGoalInput = null
         return
       }
       if (isIdleForMigration()) {
+        // 立刻执行：之前排队的目标被这次更新的目标覆盖，一并作废
+        pendingGoalInput = null
+        window.clearTimeout(migrationIdleTimer)
         runMigrations(resolved, current)
         return
       }
-      // 忙：排队合并，等空闲
-      // 排队合并：同一次忙窗口里热度可能连变多次，最终名次才有意义——按 id 取最后一条
-      //（mergeMigrations 返回的 clusters 不带 toPosition，这里手动把 toPosition 从两份清单里挑最后）
-      // 排队的 input 用 resolved 的 after 排名（执行时快照跟 batch 走，见 pendingMigration 注释）
-      const queuedInput = current
-      pendingMigration = pendingMigration === null
-        ? { batch: resolved, input: queuedInput }
-        : {
-            batch: {
-              planets: mergeMigrations(pendingMigration.batch, resolved).planets,
-              clusters: [...pendingMigration.batch.clusters.filter(c => !resolved.clusters.some(n => n.id === c.id)), ...resolved.clusters]
-            },
-            input: queuedInput
-          }
+      // 忙：记下最新目标输入并排一次空闲检查；真正执行时再对着
+      // lastRankingInput 重算迁移清单（排队窗口里可能又点了几次，早算的清单会过期）
+      pendingGoalInput = current
       window.clearTimeout(migrationIdleTimer)
       migrationIdleTimer = window.setTimeout(function check() {
         if (!scene) return
-        if (isIdleForMigration() && pendingMigration !== null) {
-          const { batch, input } = pendingMigration
-          pendingMigration = null
-          runMigrations(batch, input)
-          // 排队窗口里排名可能又变过（batch 的槽位是解析时的状态）：现值排名若与
-          // batch 快照不同，补 resolve 一轮接续迁移——不补的话星球停在旧槽位，
-          // 与后续迁移的目标槽位重叠（实测「点击升番后重叠」的根因）
-          const followUpInput = buildRankingInput()
-          const followUp = resolveMigrations({
-            before: input.planets,
-            after: followUpInput.planets,
-            categories: followUpInput.categories,
-            clusterOfPlanet: followUpInput.clusterOfPlanet,
-            now: Date.now()
-          })
-          if (followUp.planets.length > 0 || followUp.clusters.length > 0) {
-            if (isIdleForMigration()) {
-              runMigrations(followUp, followUpInput)
-            } else {
-              pendingMigration = { batch: followUp, input: followUpInput }
-              migrationIdleTimer = window.setTimeout(check, MIGRATION.idleSeconds * 1000)
-            }
-          }
+        if (pendingGoalInput === null) return
+        if (!isIdleForMigration()) {
+          // 还忙：继续等（§5.7 的「空闲 0.4 秒后执行」——每次检查重排 0.4s）
+          migrationIdleTimer = window.setTimeout(check, MIGRATION.idleSeconds * 1000)
           return
         }
-        // 还忙：继续等（§5.7 的「空闲 0.4 秒后执行」——每次检查重排 0.4s）
-        migrationIdleTimer = window.setTimeout(check, MIGRATION.idleSeconds * 1000)
+        const goal = pendingGoalInput
+        pendingGoalInput = null
+        if (lastRankingInput === null) return
+        const batch = resolveMigrations({
+          before: lastRankingInput.planets,
+          after: goal.planets,
+          categories: goal.categories,
+          clusterOfPlanet: goal.clusterOfPlanet,
+          now: Date.now()
+        })
+        if (batch.planets.length === 0 && batch.clusters.length === 0) return
+        runMigrations(batch, goal)
       }, MIGRATION.idleSeconds * 1000)
     }, 500)
   }

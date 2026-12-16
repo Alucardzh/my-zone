@@ -23,7 +23,6 @@ describe('resolveMigrations', () => {
       [2, 1],
     ])
     const result = resolveMigrations({ before, after, categories: [category(1)], clusterOfPlanet, now: NOW })
-    console.log('DEBUG planets:', JSON.stringify(result.planets))
     // 1 号：旧 [ring0 slot0] → 新 [ring0 slot1]（slots=2 的环两颗互调）
     const m1 = result.planets.find(m => m.id === 1)
     const m2 = result.planets.find(m => m.id === 2)
@@ -31,6 +30,51 @@ describe('resolveMigrations', () => {
     expect(m2).toMatchObject({ id: 2, fromRing: 0, fromSlot: 1, toRing: 0, toSlot: 0, toSlots: 2 })
     // 星团热度 = 成员之和（10+9=19 → 10+12=22），只有一个星团没有对调对象
     expect(result.clusters).toEqual([])
+  })
+
+  it('升番只超阈值于部分星球时，同星团全体按新排名重排槽位（升番降番都迁，无重叠无空洞）', () => {
+    // 三颗同环（ring0 3 槽）：1=10, 2=9, 3=8。3 号涨到 10.5：
+    // 对 2 号超出 10%+（10.5 > 9×1.1=9.9）→ 闸门触发；对 1 号只超 5%（未达阈值）——
+    // 新排名 [3, 1, 2]。若只迁「对调对」，3 会落到 1 的槽位且 1 不动（重叠）、
+    // 1/2 不降位（空洞）；正确行为是全体按新排名重排
+    const before = [planet(1, 10), planet(2, 9), planet(3, 8)]
+    const after = [planet(1, 10), planet(2, 9), planet(3, 10.5)]
+    const clusterOfPlanet = new Map([
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ])
+    const result = resolveMigrations({ before, after, categories: [category(1)], clusterOfPlanet, now: NOW })
+    const byId = new Map(result.planets.map(m => [m.id, m] as const))
+    expect(byId.get(3)).toMatchObject({ fromSlot: 2, toSlot: 0 })
+    expect(byId.get(1)).toMatchObject({ fromSlot: 0, toSlot: 1 })
+    expect(byId.get(2)).toMatchObject({ fromSlot: 1, toSlot: 2 })
+    // 目标槽位是 0/1/2 的排列：无重叠、无空洞
+    expect(result.planets.map(m => `${m.toRing}:${m.toSlot}`).sort()).toEqual(['0:0', '0:1', '0:2'])
+  })
+
+  it('星团升番只超阈值于部分星团时，全体星团按新排名迁移（升番降番都迁）', () => {
+    // 三个星团各一颗：1=10, 2=9, 3=8。3 号涨到 10.5 → 星团热度 10.5 > 9×1.1 → 闸门触发；
+    // 对星团 1 只超 5%。新排名 [3, 1, 2] —— 三个星团都要迁，不能只迁对调对
+    const before = [planet(1, 10), planet(2, 9), planet(3, 8)]
+    const after = [planet(1, 10), planet(2, 9), planet(3, 10.5)]
+    const clusterOfPlanet = new Map([
+      [1, 1],
+      [2, 2],
+      [3, 3],
+    ])
+    const result = resolveMigrations({
+      before,
+      after,
+      categories: [category(1), category(2), category(3)],
+      clusterOfPlanet,
+      now: NOW,
+    })
+    expect(result.clusters.length).toBe(3)
+    const byId = new Map(result.clusters.map(m => [m.id, m] as const))
+    expect(byId.get(3)).toMatchObject({ fromRank: 2, toRank: 0 })
+    expect(byId.get(1)).toMatchObject({ fromRank: 0, toRank: 1 })
+    expect(byId.get(2)).toMatchObject({ fromRank: 1, toRank: 2 })
   })
 
   it('不足 10% 的变化不迁移', () => {
