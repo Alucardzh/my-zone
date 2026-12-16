@@ -997,6 +997,14 @@ const openPlanetMenu = (website: Website, x: number, y: number) => {
   })
 
   items.push({
+    label: '重新获取图标',
+    icon: 'refresh',
+    action: () => {
+      void handleRefreshIcon(website)
+    }
+  })
+
+  items.push({
     label: '编辑',
     icon: 'edit',
     action: () => emit('editWebsite', website)
@@ -1012,6 +1020,27 @@ const openPlanetMenu = (website: Website, x: number, y: number) => {
   })
 
   menu.value = { visible: true, position: { x, y }, items }
+}
+
+// 重新抓取图标：后端同步探测主/备链接并下载（可能耗时数秒），
+// 期间菜单已关闭，用 toast 提示进行中；结果按「icon 是否变化」区分成败
+const refreshingIconId = ref<number | null>(null)
+const handleRefreshIcon = async (website: Website) => {
+  if (refreshingIconId.value !== null) return
+  refreshingIconId.value = website.id
+  toastStore.info(`正在重新获取「${website.name}」的图标...`)
+  try {
+    const updated = await websitesStore.refreshWebsiteIcon(website.id)
+    if (updated && updated.icon && updated.icon !== website.icon) {
+      toastStore.success(`「${website.name}」的图标已更新`)
+    } else {
+      toastStore.warning(`未能获取「${website.name}」的图标，已保留原图标`)
+    }
+  } catch (error) {
+    toastStore.error('重新获取图标失败', (error as Error).message)
+  } finally {
+    refreshingIconId.value = null
+  }
 }
 
 const openClusterMenu = (category: Category, x: number, y: number) => {

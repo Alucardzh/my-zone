@@ -102,6 +102,24 @@ async def delete_website(
     return JSONResponse(content={"status": "deleted"}, status_code=200)
 
 
+@router.post("/{website_id}/refresh-icon", response_model=WebsiteOut)
+async def refresh_website_icon(
+    website_id: int, user: User = Depends(get_current_user)
+) -> WebsiteOut:
+    """重新抓取网站图标：创建/编辑时的下载是后台任务，失败后 icon 停留在 default.webp，
+    提供一个手动重试入口。同步执行（先主 URL 后 back_url 的探测逻辑不变），
+    抓到就返回带新 icon 的记录，没抓到返回原记录——前端直接拿返回值更新界面。"""
+    record = await Website.get_or_none(id=website_id, owner_id=user.id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Website not found")
+
+    # 手动重试：失败保留旧图标（reset_on_fail=False），不把已有的 icon 抹成 default
+    new_icon = await download_favicon(record.id, reset_on_fail=False)
+    if new_icon:
+        await record.refresh_from_db(fields=["icon"])
+    return WebsiteOut.model_validate(record)
+
+
 @router.post("/{website_id}/visit", response_model=WebsiteVisitOut)
 async def visit_website(
     website_id: int, user: User = Depends(get_current_user)

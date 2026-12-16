@@ -15,6 +15,7 @@ import {
   updateWebsiteApi,
   deleteWebsiteApi,
   visitWebsiteApi,
+  refreshIconApi,
   type WebsiteResponse,
   type WebsiteUpdatePayload
 } from '@/api/websites'
@@ -396,6 +397,33 @@ export const useWebsitesStore = defineStore('websites', () => {
     }
   }
 
+  // 重新抓取网站图标：后端同步抓取（可能耗时数秒），返回更新后的记录。
+  // 抓到新图标时 icon 文件名变化 → structureKey 变化 → 星图自动重建出带新贴图的星球；
+  // 没抓到时返回值 icon 不变，界面无变化（结果由调用方 toast 提示）
+  const refreshWebsiteIcon = async (websiteId: number): Promise<Website | null> => {
+    const index = websites.value.findIndex(site => site.id === websiteId)
+    if (index === -1) return null
+
+    // 预览沙盒没有后端：无法真实抓取，直接返回 null 表示没变化
+    if (isPreview.value) return null
+
+    const updated = await refreshIconApi(websiteId)
+    // await 之后重新按 id 定位：期间数据可能被刷新/删除
+    const current = websites.value.find(site => site.id === websiteId)
+    if (current) {
+      Object.assign(current, {
+        icon: updated.icon,
+        name: updated.name,
+        url: updated.url,
+        back_url: updated.back_url,
+        description: updated.description,
+        sort_order: updated.sort_order,
+        category_id: updated.category_id
+      })
+    }
+    return updated as unknown as Website
+  }
+
   // 加载分类数据
   const fetchCategories = async () => {
     // 预览沙盒里是模拟数据：不拉真实数据盖掉它
@@ -601,6 +629,7 @@ export const useWebsitesStore = defineStore('websites', () => {
     updateWebsite,
     deleteWebsite,
     recordVisit,
+    refreshWebsiteIcon,
     fetchCategories,
     fetchWebsites,
     initData,

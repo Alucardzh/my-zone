@@ -14,7 +14,6 @@ from typing import Dict
 from uuid import uuid4
 from urllib.parse import urljoin
 import aiofiles
-from fastapi import HTTPException
 import httpx
 from app.db.models import Website, Category, User
 from app.logging import setup_logging, INFO
@@ -24,8 +23,8 @@ logger = setup_logging(logger_name=__name__, level=INFO, backup_count=1)
 
 async def get_favicon(
     favicon_url: str, filename: str, file_path: str, website: Website
-) -> None:
-    """下载图标"""
+) -> bool:
+    """下载图标，保存成功返回 True"""
     async with httpx.AsyncClient(timeout=10.0) as client:
         try:
             response = await client.get(favicon_url)
@@ -44,24 +43,31 @@ async def get_favicon(
                 website.icon = filename
                 await website.save()
                 logger.info("网站 %s 的图标已保存: %s", website.id, website.icon)
-            else:
-                raise HTTPException(
-                    status_code=response.status_code, detail="下载网站图标失败"
-                )
-        except HTTPException as e:
+                return True
+            logger.error(
+                "下载网站 %s 的图标失败: HTTP %s", website.id, response.status_code
+            )
+            return False
+        except Exception as e:
             logger.error("下载网站 %s 的图标时出错: %s", website.id, e)
+            return False
 
 
-async def download_favicon(website_id: int):
+async def download_favicon(website_id: int, reset_on_fail: bool = True) -> str | None:
     """
-    后台任务：下载网站的favicon并保存到本地
+    后台任务：下载网站的favicon并保存到本地。成功返回新的图标文件名。
+
+    reset_on_fail：没找到 favicon 地址时是否把 icon 置回 default.webp。
+    创建/编辑的后台任务保持原行为（置回 default）；手动「重新获取图标」传 False，
+    失败时保留旧图标（站点临时不可达不应该抹掉已有图标）。
+    返回 None 表示没有抓到新图标（含下载失败）。
     """
     try:
         # 获取网站信息
         w = await Website.get_or_none(id=website_id)
         if not w:
             logger.error("未找到网站 %s", website_id)
-            return
+            return None
 
         # 确保icons文件夹存在
         icons_dir = Path("icons")
@@ -82,19 +88,26 @@ async def download_favicon(website_id: int):
             favicon_url = await get_favicon_url(str(w.back_url))
         if favicon_url:
             # 下载favicon
-            await get_favicon(
+            if await get_favicon(
                 favicon_url=favicon_url,
                 filename=filename,
                 file_path=file_path,
                 website=w,
-            )
-        else:
+            ):
+                return filename
+            # 找到了 favicon 地址但下载失败：保留原 icon（与原行为一致）
+            logger.info("网站 %s 的图标下载失败，保留原图标", website_id)
+            return None
+
+        if reset_on_fail:
             w.icon = "default.webp"
             await w.save()
-            logger.info("未找到网站 %s 的图标", website_id)
+        logger.info("未找到网站 %s 的图标", website_id)
+        return None
 
-    except HTTPException as e:
+    except Exception as e:
         logger.error("下载网站 %s 图标任务出错: %s", website_id, e)
+        return None
 
 
 async def get_favicon_url(base_url: str) -> str | None:
@@ -116,7 +129,7 @@ async def get_favicon_url(base_url: str) -> str | None:
                 response = await client.head(favicon_url)
                 if response.status_code == 200:
                     return favicon_url
-            except HTTPException as e:
+            except Exception as e:
                 logger.error("获取网站 %s 的图标URL时出错: %s", base_url, e)
                 continue
 

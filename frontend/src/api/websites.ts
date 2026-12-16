@@ -123,6 +123,21 @@ export const visitWebsiteApi = async (websiteId: number): Promise<{ id: number; 
   return response.json()
 }
 
+// 重新抓取网站图标（同步抓取，可能耗时数秒）；没抓到时返回原记录（icon 不变）
+export const refreshIconApi = async (websiteId: number): Promise<WebsiteResponse> => {
+  const response = await fetch(`/api/websites/${websiteId}/refresh-icon`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  })
+
+  if (!response.ok) {
+    const error = await response.json()
+    throw new Error(error.detail || '重新获取图标失败')
+  }
+
+  return response.json()
+}
+
 // 导出收藏数据
 export const dumpWebsitesApi = async (): Promise<Blob> => {
   const token = localStorage.getItem('access_token')
