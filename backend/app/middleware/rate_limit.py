@@ -130,6 +130,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # 获取路径
         path = request.url.path
 
+        # 认证状态类只读端点豁免：JWT 无状态校验成本极低，且 /api/auth/me 是登录
+        # 后前端的首要动作（每次页面加载 initAuth + 路由守卫还会再触发），
+        # 把它限了等于在登录链路上埋"刚登录就被 429"的雷（2026-12-16 用户日志实证）
+        if self._is_auth_status_path(path):
+            return await call_next(request)
+
         # 确定限流策略
         if self._is_login_path(path):
             limit, window = self.login_limit, self.login_window
@@ -208,6 +214,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             "/auth/login",
         )
         return any(path.startswith(p) for p in login_paths)
+
+    def _is_auth_status_path(self, path: str) -> bool:
+        """判断是否为认证状态类只读端点（豁免限流）
+
+        /api/auth/me 只做 JWT 解码查用户，无写动作、无慢查询；
+        真正值得限的 auth 端点（login 爆破面）单独有 login 桶。
+        """
+        auth_status_paths = (
+            "/api/auth/me",
+            "/auth/me",
+        )
+        return any(path.startswith(p) for p in auth_status_paths)
 
 
 class AdvancedRateLimiter:

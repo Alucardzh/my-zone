@@ -141,8 +141,10 @@ class RateLimitConfig(BaseSettings):
 
     # 是否启用限流
     enabled: bool = True
-    # 默认限流：每分钟60次请求
-    default_limit: int = 60
+    # 默认限流：每分钟120次请求
+    # （60→120，2026-12-16：首屏 websites/categories/auth/me 等并发 + 每次页面加载
+    # initAuth 与路由守卫双触发 auth/me，单人正常使用就能打满 60，太紧）
+    default_limit: int = 120
     default_window: int = 60
     # 登录接口限流：每分钟5次请求
     login_limit: int = 5
