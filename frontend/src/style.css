@@ -4,8 +4,30 @@
 @import '@fontsource/inter/700.css';
 @import '@fontsource/inter/900.css';
 
-/* Material Symbols - 使用本地 npm 包替代 Google Fonts */
-@import 'material-symbols/outlined.css';
+/* Material Symbols - 本地子集字体（只含项目用到的 27 个图标码位，3.7MB → 31KB；
+   子集由 Google Fonts 的 icon_names 参数生成，新增图标时需重新生成子集并更新此文件） */
+@font-face {
+  font-family: 'Material Symbols Outlined';
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url('./assets/material-symbols-subset.woff2') format('woff2');
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+}
 
 /* Design System - 麦粽便当盒 Bento */
 @import './styles/design-system.css';

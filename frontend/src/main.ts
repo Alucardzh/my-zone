@@ -2,8 +2,9 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
-import Home from './views/Home.vue'
 import Login from './views/Login.vue'
+// Home（含 three.js 星图，包体积主体）按路由懒加载：登录页不再拉全量
+const Home = () => import('./views/Home.vue')
 import { useAuthStore } from './stores/auth'
 import { useUIStore } from './stores/ui'
 import './style.css'

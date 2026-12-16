@@ -15,7 +15,6 @@
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
     "@types/three": "^0.187.0",
-    "material-symbols": "^0.39.2",
     "pinia": "^2.1.7",
     "sortablejs": "^1.15.6",
     "three": "^0.187.0",
