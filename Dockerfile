@@ -11,9 +11,8 @@ RUN sed -i 's/deb.debian.org/mirrors.tuna.tsinghua.edu.cn/g' /etc/apt/sources.li
 # 设置Pypi源，注释采用官方默认，一般很慢，需要自行修改Pypi的源
 ARG PYPI=https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple
 
-# curl 给 compose 健康检查用；procps 给 gunicorn 信号处理用（2026-12-14：去 nginx，
-# 前端静态由宿主机 Caddy 直接服务）
-RUN apt update && apt install curl procps dos2unix -y && \
+# curl 给 compose 健康检查用；nginx 在容器内服务前端静态并反代 /api（gunicorn 走 unix socket）
+RUN apt update && apt install curl nginx -y && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 COPY .env /root/.env
 # uv 版本与本地生成 uv.lock 的版本保持一致（本地 uv 0.9.11）。
@@ -44,17 +43,11 @@ RUN uv venv --clear /root/.venv && \
 ENV PYTHONPATH=/root/.venv/bin
 ENV PYTHONUNBUFFERED=1
 
-# 使用uv安装依赖
-# RUN pip install -r requirements.txt
-COPY ./depends/backend/start.sh /docker-entrypoint.sh
-RUN mkdir -p /docker-entrypoint.d
-COPY ./depends/backend/docker-entrypoint.d/start_app.sh /docker-entrypoint.d/start_app.sh
+# 若注释了代理设置，此行需要注释
+RUN sed -i 's/^user www-data;/user root;/' /etc/nginx/nginx.conf
+# Debian nginx 自带 default 站点（listen 80 default_server）会抢走请求：删掉，
+# 只保留挂载进来的 /etc/nginx/conf.d/default.conf（depends/nginx/nginx-frontend.conf）
+RUN rm -f /etc/nginx/sites-enabled/default
 
-RUN dos2unix /docker-entrypoint.sh /docker-entrypoint.d/*.sh 2>/dev/null || true && \
-    chmod +x /docker-entrypoint.sh /docker-entrypoint.d/*.sh
-# 8000 = gunicorn 监听端口（宿主机 Caddy 反代 /api 到这里）
-EXPOSE 8000
-
-
-# 启动命令
-ENTRYPOINT [ "/docker-entrypoint.sh" ]
+# 80 = 容器内 nginx：前端静态 + /api 反代到 gunicorn 的 unix socket
+EXPOSE 80
