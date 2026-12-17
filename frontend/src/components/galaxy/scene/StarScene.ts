@@ -2087,8 +2087,10 @@ export class StarScene {
    *   自己星团里的星球不挡它——星团名只有核心正下方一个锚点，自己的星球公转经过时每圈都要消失一下；
    *   星球名不带，避让规则不变。
    * - 聚焦中不输出星团标注，悬停着的除外——聚焦星团的名字由标牌显示，其余的淡出。
-   * - 星球标注只在镜头靠近它所在的星团（接近度超过 planetCandidateProximity）、且它没被搜索淡化时输出；
-   *   搜索高亮集（setSearchHighlight）里的星球例外——被淡化也输出，且与悬停一样是 forced。
+   * - 星球标注的可见规则（2026-12-17 用户设计）：全景（未聚焦任何星团）下星球名一律
+   *   不输出——只给悬停的那一颗输出（forced）；聚焦某个星团时输出该星团**全部**星球的
+   *   名字（别的星团不输出）。搜索高亮集（setSearchHighlight）里的星球保留原有例外：
+   *   被淡化也输出，且与悬停一样是 forced。被搜索淡化的星球不输出名字。
    * - 优先级是 折算热度 × heatWeight − 锚点到画面中心的像素距离；热度是 setData 那一刻折算好的，存在节点上。
    *   悬停或搜索高亮的标注是 forced，排在所有候选的最前面，不靠优先级。
    */
@@ -2150,14 +2152,18 @@ export class StarScene {
       // shownPlanets 只产出显示着的星团里的星球，这里取不到只是类型上的可能
       const cluster = this.clusters.get(node.clusterId)
       if (!cluster) continue
-      // 不是候选：镜头还没靠近它所在的星团，或者它被搜索淡化——搜索高亮集里的星球是设计写明的例外
-      //（§5.8「匹配的星球保持明亮并强制显示名字」没有距离前提），跳过接近度门槛，暗处也要显名
       const searchHighlighted = this.searchHighlight.has(node.id)
-      if ((cluster.proximity <= LABELS.planetCandidateProximity && !searchHighlighted) || (node.dimTarget !== 1 && !searchHighlighted)) {
-        continue
-      }
-
       const hovered = this.hover?.kind === 'planet' && this.hover.id === node.id
+      // 星球标注的可见规则（2026-12-17 用户设计）：
+      // - 全景（未聚焦）：一律不显示星球名，只显示悬停的那一颗——远处的星球名不再挡在
+      //   前景星团/星球上
+      // - 聚焦某个星团：显示这个星团**全部**星球的名字（别的星团不显示）
+      // - 搜索高亮集：保留原有的强制显示例外（匹配的星球暗处也要显名）
+      const focusedCluster = this.focusedCategoryId === node.clusterId
+      if (!hovered && !searchHighlighted && !focusedCluster) continue
+      // 被搜索淡化的星球不显示名字（搜索高亮的例外照旧）
+      if (node.dimTarget !== 1 && !searchHighlighted && !hovered) continue
+
       const frame = this.labelFrameAt(frames.length)
       frame.key = node.labelKey
       frame.x = screen.x

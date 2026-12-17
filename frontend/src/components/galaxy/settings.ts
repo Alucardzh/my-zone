@@ -257,11 +257,10 @@ export const PICKING = {
   orbitSamplePoints: 8, // 轨道盘在屏幕上的半径取最外环上这么多采样点的屏幕距离的最大值
 }
 
-// 标注常量：候选门槛、避让参数、字号与排布优先级。
+// 标注常量：避让参数、字号与排布优先级。
 // 单位：anchorGapPx / leaderPx / padding / obstaclePlanetPx / maxWidthPx / clusterFontPx / planetFontPx 为 CSS 像素，
 // fadeRate 为 1/秒，letterSpacing 为 em（相对字号）；其余无单位
 export const LABELS = {
-  planetCandidateProximity: 0.3, // 星球标注成为候选所需的接近度门槛（0–1）
   padding: 4, // 标注矩形避让时四周外扩的边距（像素）
   fadeRate: 8, // 标注淡入/淡出速率（1/秒）：不透明度每秒最多变化这么多
   maxWidthPx: 220, // 标注节点的最大宽度（像素，超出截断成省略号）
